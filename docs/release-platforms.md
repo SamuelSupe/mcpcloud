@@ -2,9 +2,9 @@
 
 核对日期：2026-10-29。本文件只说明 MCPCloud 的平台选择，不表示它与 DataKit 或观测云平台使用同一发行流程。
 
-## 本次程序包
+## v0.2.0 已发布程序包
 
-| 平台 | 架构名对应 | 本次提供 |
+| 平台 | 架构名对应 | v0.2.0 验证 |
 | --- | --- | --- |
 | Windows amd64 | x86_64 / Intel 64 / AMD64 | ZIP，Windows Server 2025 虚拟机启动验证 |
 | Windows arm64 | ARM64 / Qualcomm Snapdragon 等 | ZIP，Windows 11 ARM64 虚拟机启动验证 |
@@ -14,6 +14,10 @@
 v0.2.0 覆盖上述四种 64 位平台，386、ARMv7、macOS 暂未提供。amd64 同时适用于 Intel 和 AMD，不是 AMD 专用版。四种包使用 GitHub 托管的匹配架构虚拟机，不使用 QEMU；不声明覆盖所有服务器型号和系统版本。v0.1.0 的 Windows 本机、Linux WSL / QEMU 历史验证结果仍按原口径保留。
 
 [GitHub 标准运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)提供 `windows-2025`、`windows-11-arm`、`ubuntu-24.04`、`ubuntu-24.04-arm`。公开仓库使用标准运行器免费。本工作流只用这些运行器，不启用 larger runner 或注入云凭证。
+
+## v0.3.0 程序包
+
+沿用上表四个目标架构。下载和实际运行验证见 [v0.3.0 GitHub Release](https://github.com/SamuelSupe/mcpcloud/releases/tag/v0.3.0)。真实云 API 权限以目标账号的配置及运行结果为准。
 
 ## 官方文档与镜像核对
 

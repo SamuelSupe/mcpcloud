@@ -1,8 +1,9 @@
 # mcpcloud
 
-`mcpcloud` is a Go MCP server for read-only cloud control-plane discovery. It presents one small, provider-neutral query language and a provider adapter registry for AWS, GCP, Azure, Alibaba Cloud, Huawei Cloud, Tencent Cloud, and Volcengine. All seven providers have resource-inventory adapters backed by their resource explorer, resource graph, resource center, or equivalent inventory APIs. Each adapter also registers the same nine product-level native suffixes, for 63 provider-qualified operations in total, plus one service-level compute-instance detail operation and at least two managed database/cache/Kubernetes detail operations. Volcengine also exposes two cluster-scoped VKE topology list operations and ten fixed CLB, EIP, public/private-NAT, and TOS configuration operations. The service operations use fixed provider read APIs and return only normalized metadata. The DSL is the normal interface; the native tool is deliberately constrained to registered typed operations. A separate CLI/HTTP readiness gate performs a bounded fixed inventory probe without changing the six-tool MCP surface.
+`mcpcloud` is a standalone CLI and MCP server for read-only cloud control-plane discovery. It presents one small, provider-neutral query language and a provider adapter registry for AWS, GCP, Azure, Alibaba Cloud, Huawei Cloud, Tencent Cloud, and Volcengine. All seven providers have resource-inventory adapters backed by their resource explorer, resource graph, resource center, or equivalent inventory APIs. Each adapter also registers the same nine product-level native suffixes, for 63 provider-qualified operations in total, plus one service-level compute-instance detail operation and at least two managed database/cache/Kubernetes detail operations. Volcengine also exposes two cluster-scoped VKE topology list operations and ten fixed CLB, EIP, public/private-NAT, and TOS configuration operations. The service operations use fixed provider read APIs and return only normalized metadata. The DSL is the normal interface; the native tool is deliberately constrained to registered typed operations. A separate CLI/HTTP readiness gate performs a bounded fixed inventory probe without changing the six-tool MCP surface.
 
-> Release: Windows amd64 and arm64, plus Linux amd64 and arm64 packages are available from [GitHub Releases](https://github.com/SamuelSupe/mcpcloud/releases). Start with the [Chinese installation and client guide](docs/install.zh-CN.md), [platform coverage](docs/release-platforms.md), [release notes](docs/releases/v0.2.0.md), and [changelog](CHANGELOG.md). Version 0.2.0 adds two-step initialization, diagnostic checks, non-interactive Agent configuration, and native Codex configuration generation and registration. Live access still depends on each account's permissions, billing exports, monitoring data and network access. Azure Sponsorship cost access and complete cross-service cloud audit coverage remain outside the passed evidence. Runtime capability metadata is authoritative for registered operations.
+> [Download v0.3.0](https://github.com/SamuelSupe/mcpcloud/releases/tag/v0.3.0) for Windows and Linux on amd64 or arm64. See the [installation guide](docs/install.zh-CN.md), [release notes](docs/releases/v0.3.0.md), and [platform coverage](docs/release-platforms.md). Cloud access depends on each account's permissions, billing exports, monitoring data, and network access.
+
 ## Safety boundary
 
 The server is control-plane read-only. The DSL does not accept provider-native query-language strings, arbitrary provider actions, or arbitrary URLs. `cloud_native_read` accepts only the exact typed parameters declared by the selected registered operation. The 63 product-level operations use the provider-specific schemas in [docs/tools.md](docs/tools.md) and fixed inventory/resource-graph backends; the seven compute and 16 managed database/cache/Kubernetes/storage detail operations use fixed provider service read APIs and an allow-listed normalized row. Neither class returns a complete SDK response. The call remains constrained by the profile scope, operation allow-list, and parameter schema. It must not return object bodies, database rows, database endpoints, connection strings, messages, message bodies, log events, kubeconfigs, certificates, tokens, secret values, private keys, credentials, user/custom data, console/VNC material, or other data-plane fields. `native` fields are opt-in and come only from adapter-controlled normalized metadata.
@@ -47,6 +48,26 @@ Minimal MCP inputs:
 ```
 
 Metrics and costs remain DSL-only. Their help topic gives only restricted DSL selector examples or resource-dimension placeholders; it does not accept original-provider query language or arbitrary actions. Use `native` guidance only when normalized DSL fields are insufficient, then call `cloud_schema` and select an operation already present in `cloud_schema.operations`; never invent an operation or `params`, and treat dynamic registrations as schema-authoritative. Do not place credentials, provider-native query strings, arbitrary URLs/actions, cursors, or sensitive data in help input or examples. `cloud_query` cursors remain opaque and short-lived; native inventory cursors are passed only as returned, while fixed service-detail operations reject cursors unless cloud_schema describes pagination. The readiness probe is a CLI/HTTP gate, not an additional MCP tool; the MCP surface remains exactly the six tools listed above.
+
+## Standalone CLI
+
+From v0.3.0, each read command uses the configured cloud identity in the current process. Start with the built-in English help, which also works offline before setup.
+
+```sh
+./mcpcloud help
+./mcpcloud help dsl
+./mcpcloud profiles --config config.yaml
+./mcpcloud schema --config config.yaml --provider aws
+./mcpcloud explain --config config.yaml --file inventory.dsl
+./mcpcloud query --config config.yaml 'resources | scope profile in ("aws-prod", "gcp-prod") | fields provider, profile, id | limit 20'
+./mcpcloud query --config config.yaml --file - < inventory.dsl
+```
+
+Replace profile names with your own. The five read commands accept `--config PATH` and default to `~/.config/mcpcloud/config.yaml`. `native-read` uses the typed operations listed by `schema`. See `mcpcloud help native-read` for a command and its continuation.
+
+An explicit `--config` must point to an existing file. DSL and native parameter files accept UTF-8 with an optional BOM, including when piped through stdin.
+
+Scripts can capture stdout as JSON and keep stderr separate. A DSL query returns one result containing all rows within its limits. A partial or failed query still writes its result and exits 1. Inspect `status`, `coverage`, `errors` and `stats.truncated` before using the rows. See `mcpcloud help errors` and the [CLI script example](docs/install.zh-CN.md#5-在终端直接查询) for details.
 
 ## Quick start
 

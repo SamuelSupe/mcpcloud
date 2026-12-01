@@ -31,9 +31,13 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: mcpcloud <version|init|configure|doctor|client-config|serve|validate-config|probe-profile> [options]")
+		return errors.New("usage: mcpcloud <command> [options]; run mcpcloud help")
 	}
 	switch args[0] {
+	case "help", "--help", "-h":
+		return printCLIHelp(os.Stdout, args[1:])
+	case "profiles", "schema", "explain", "query", "native-read":
+		return runReadCLI(context.Background(), args[0], args[1:], os.Stdin, os.Stdout, os.Stderr, openCloudOperations)
 	case "version", "--version", "-version":
 		return showVersion(args[1:])
 	case "init":

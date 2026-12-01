@@ -160,6 +160,8 @@ type QueryResult struct {
 	Coverage   Coverage         `json:"coverage"`
 	Errors     []QueryError     `json:"errors,omitempty"`
 	Stats      QueryStats       `json:"stats"`
+
+	TargetProfiles []string `json:"-"` // Resolved profile names for the query summary audit.
 }
 
 type ProfileStatus struct {

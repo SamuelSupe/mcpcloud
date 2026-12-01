@@ -1,40 +1,40 @@
 # MCPCloud 安装与使用说明
 
-MCPCloud 为 MCP 客户端提供七云资源、服务详情、监控和费用查询。云凭证在运行 MCPCloud 的主机上配置，不随程序包分发。
+MCPCloud 提供七云资源、服务详情、监控和费用查询，可以直接在终端运行，也可以接入 MCP 客户端。云凭证在运行 MCPCloud 的主机上配置，不随程序包分发。
 
 ## 1. 选择程序包
 
 | 系统 / 架构 | 程序包 | 适用设备 |
 | --- | --- | --- |
-| Windows amd64 | `mcpcloud_v0.2.0_windows_amd64.zip` | Intel / AMD 64 位 Windows |
-| Windows arm64 | `mcpcloud_v0.2.0_windows_arm64.zip` | 高通 Snapdragon 等 ARM64 Windows 设备 |
-| Linux amd64 | `mcpcloud_v0.2.0_linux_amd64.tar.gz` | x86_64 Linux 服务器 |
-| Linux arm64 | `mcpcloud_v0.2.0_linux_arm64.tar.gz` | aarch64 Linux 服务器 |
+| Windows amd64 | `mcpcloud_v0.3.0_windows_amd64.zip` | Intel / AMD 64 位 Windows |
+| Windows arm64 | `mcpcloud_v0.3.0_windows_arm64.zip` | 高通 Snapdragon 等 ARM64 Windows 设备 |
+| Linux amd64 | `mcpcloud_v0.3.0_linux_amd64.tar.gz` | x86_64 Linux 服务器 |
+| Linux arm64 | `mcpcloud_v0.3.0_linux_arm64.tar.gz` | aarch64 Linux 服务器 |
 
 Windows 的“设置 → 系统 → 系统信息 → 系统类型”可查看 x64 或 ARM64。amd64 同时适用于 Intel 和 AMD；ARM64 设备使用 arm64 包。下方 Windows 示例按 amd64 展示，ARM64 用户将文件名及解压目录中的 amd64 替换为 arm64。Linux 可用 `uname -m` 查看架构。程序包是可执行文件，无需安装 Go。Linux 程序以 `CGO_ENABLED=0` 构建，但访问云 API 仍需系统 CA 证书、正确时间和网络连接。Windows 请使用仍受支持的 64 位系统。
 
-本次不提供 Docker 镜像、32 位或 macOS 包。架构依据及后续镜像计划见 [平台说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.2.0/docs/release-platforms.md)。
+本次不提供 Docker 镜像、32 位或 macOS 包。架构依据及后续镜像计划见 [平台说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.3.0/docs/release-platforms.md)。
 
 ## 2. 下载、校验、解压
 
-从 [v0.2.0 Release](https://github.com/SamuelSupe/mcpcloud/releases/tag/v0.2.0) 下载对应程序包与 `SHA256SUMS`。同时提供独立的 `INSTALL.zh-CN.md`，与本说明内容一致。
+从 [v0.3.0 GitHub Release](https://github.com/SamuelSupe/mcpcloud/releases/tag/v0.3.0) 下载对应架构的压缩包和 `SHA256SUMS`。同一发布页也提供独立的 `INSTALL.zh-CN.md`。
 
 Windows PowerShell：
 
 ```powershell
-Get-FileHash .\mcpcloud_v0.2.0_windows_amd64.zip -Algorithm SHA256
+Get-FileHash .\mcpcloud_v0.3.0_windows_amd64.zip -Algorithm SHA256
 # 将 Hash 与 SHA256SUMS 中同名文件逐字比较，匹配后再解压。
-Expand-Archive .\mcpcloud_v0.2.0_windows_amd64.zip -DestinationPath .
-Set-Location .\mcpcloud_v0.2.0_windows_amd64
+Expand-Archive .\mcpcloud_v0.3.0_windows_amd64.zip -DestinationPath .
+Set-Location .\mcpcloud_v0.3.0_windows_amd64
 .\mcpcloud.exe version --json
 ```
 
 Linux（将 amd64 替换为实际下载的架构）：
 
 ```sh
-grep '  mcpcloud_v0.2.0_linux_amd64.tar.gz$' SHA256SUMS | sha256sum -c -
-tar -xzf mcpcloud_v0.2.0_linux_amd64.tar.gz
-cd mcpcloud_v0.2.0_linux_amd64
+grep '  mcpcloud_v0.3.0_linux_amd64.tar.gz$' SHA256SUMS | sha256sum -c -
+tar -xzf mcpcloud_v0.3.0_linux_amd64.tar.gz
+cd mcpcloud_v0.3.0_linux_amd64
 ./mcpcloud version --json
 ```
 
@@ -58,7 +58,7 @@ cd mcpcloud_v0.2.0_linux_amd64
 
 ## 4. 配置云账号和只读权限
 
-v0.2.0 发布包提供 `init` 两步向导与 `doctor` 诊断，详见 [初始化指南](https://github.com/SamuelSupe/mcpcloud/blob/v0.2.0/docs/setup.zh-CN.md)。解压后可直接运行：
+发布包提供 `init` 两步向导与 `doctor` 诊断，详见 [初始化指南](https://github.com/SamuelSupe/mcpcloud/blob/v0.3.0/docs/setup.zh-CN.md)。解压后可直接运行：
 
 ```sh
 ./mcpcloud init --config ./config.yaml
@@ -78,7 +78,7 @@ v0.2.0 发布包提供 `init` 两步向导与 `doctor` 诊断，详见 [初始�
 | 华为云 | `HUAWEICLOUD_SDK_AK`、`HUAWEICLOUD_SDK_SK`；临时 OBS 身份设置 `HUAWEICLOUD_SDK_SECURITY_TOKEN` | 明确 Project ID / Region；RMS、CES、产品详情和 BSS 费用按需授予读取权限，并配置账单站点。 |
 | 火山引擎 | `VOLCENGINE_ACCESS_KEY_ID`、`VOLCENGINE_SECRET_ACCESS_KEY`，临时身份另用会话令牌 | 配置账号和地域范围，授予资源中心、监控、费用及所选固定详情的读取权限。 |
 
-权限接口参考：[权限清单](https://github.com/SamuelSupe/mcpcloud/blob/v0.2.0/docs/permissions.md)。该清单包含基础接口说明；准确操作目录以运行版本的 `cloud_schema` 为准。云凭证保存在外部环境、凭证文件或云原生身份系统中，不放入程序包、客户端对话或 Git。
+权限接口参考：[权限清单](https://github.com/SamuelSupe/mcpcloud/blob/v0.3.0/docs/permissions.md)。该清单包含基础接口说明；准确操作目录以运行版本的 `cloud_schema` 为准。云凭证保存在外部环境、凭证文件或云原生身份系统中，不放入程序包、客户端对话或 Git。
 
 腾讯云使用已验证的八类资源直查时，在 profile 的 `options` 中设置：
 
@@ -100,9 +100,53 @@ options:
 
 Windows 将 `./mcpcloud` 换为 `.\mcpcloud.exe`。`validate-config` 通过只表示配置可加载；`probe-profile` 验证有限的库存读取，不代表所有详情、监控和费用接口都已授权。
 
-使用可执行本机命令的 Agent 时，v0.2.0 也提供 `configure` 非交互入口。先预览、按具体授权保存，再诊断和重连；见 [Agent 操作说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.2.0/docs/agent-setup.md)。这不会新增 MCP 配置工具；取得客户端接入授权后，可再执行 `client-config --client codex --install`。
+使用可执行本机命令的 Agent 时，v0.2.0 也提供 `configure` 非交互入口。先预览、按具体授权保存，再诊断和重连；见 [Agent 操作说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.3.0/docs/agent-setup.md)。这不会新增 MCP 配置工具；取得客户端接入授权后，可再执行 `client-config --client codex --install`。
 
-## 5. 接入 MCP 客户端
+## 5. 在终端直接查询
+
+`help` 是随程序提供的英文帮助，离线也可查看。将示例中的 profile、地域和原生操作参数替换为实际值。Windows PowerShell 将 `./mcpcloud` 换成 `.\mcpcloud.exe`，也可以用 `--file PATH` 传入 DSL 以简化引号处理。
+
+显式指定 `--config` 时，文件必须存在。DSL 和原生参数文件可使用带或不带 BOM 的 UTF-8，标准输入也支持这一格式。等待输入时可用 Ctrl+C 退出。
+
+```sh
+./mcpcloud help
+./mcpcloud help dsl
+./mcpcloud profiles --config ./config.yaml
+./mcpcloud schema --config ./config.yaml --provider aws
+./mcpcloud explain --config ./config.yaml 'resources | scope profile in ("aws-prod", "gcp-prod") | limit 20'
+./mcpcloud query --config ./config.yaml --timeout 60s 'resources | scope profile in ("aws-prod", "gcp-prod") | fields provider, profile, id | limit 20'
+./mcpcloud query --config ./config.yaml --file ./inventory.dsl
+./mcpcloud query --config ./config.yaml --file - < ./inventory.dsl
+```
+
+查询的 stdout 是单个 JSON 对象，审计和诊断写入 stderr。优先读取状态和覆盖范围，再处理数据。下面的脚本保存结果，并在查询失败或仅部分成功时保留退出码与诊断。
+
+上游分页游标循环时，查询返回 `invalid_provider_response` 并退出 `1`。触发循环的目标计入 `coverage.failed`，之前成功读取的行仍保留在结果中。
+
+```sh
+if ./mcpcloud query --config ./config.yaml --file ./inventory.dsl > result.json; then
+  jq -e '.stats.truncated == false' result.json >/dev/null || exit 1
+  jq -r '.rows[]? | [.provider, .id] | @tsv' result.json
+else
+  status=$?
+  if [ -s result.json ]; then jq '{status, coverage, errors, stats}' result.json >&2; fi
+  exit "$status"
+fi
+```
+
+原生操作以 `schema` 的 `operations` 为准，参数使用 JSON 对象。下面用腾讯云 CVM 的分页列表演示续页。只有上页返回 `next_cursor` 时才执行下一次，续页保持相同的 profile、操作、区域、参数和页大小。
+
+```sh
+./mcpcloud native-read --config ./config.yaml --profile tencent-prod --operation tencent.cvm.list_instances --region ap-singapore --page-size 50 > page.json
+cursor=$(jq -r '.next_cursor // empty' page.json)
+if [ -n "$cursor" ]; then
+  ./mcpcloud native-read --config ./config.yaml --profile tencent-prod --operation tencent.cvm.list_instances --region ap-singapore --page-size 50 --cursor "$cursor"
+fi
+```
+
+运行 `mcpcloud help native-read` 查看参数文件和详情操作示例，运行 `mcpcloud help errors` 查看部分失败和截断的处理方式。
+
+## 6. 接入 MCP 客户端
 
 ### 本机使用：stdio
 
@@ -131,7 +175,7 @@ Windows 的 `command` 使用完整 exe 路径，JSON 中的反斜杠要写成 `\
 ./mcpcloud client-config --client codex --config ./config.yaml --install
 ```
 
-安装目标默认是 `$CODEX_HOME/config.toml` 或 `~/.codex/config.toml`，可用 `--codex-config PATH` 指定其他文件。同名冲突会报错，已有设置、注释和其他 MCP 服务器保留。安装不依赖 Codex CLI，也不会自动重启当前会话；需在 Codex 中重新连接后验证。凭证只通过 `env_vars` 引用，补充变量使用 `--env-var NAME`。完整状态、冲突处理和项目配置限制见 [初始化说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.2.0/docs/setup.zh-CN.md#codex-原生配置与自动接入)。
+安装目标默认是 `$CODEX_HOME/config.toml` 或 `~/.codex/config.toml`，可用 `--codex-config PATH` 指定其他文件。同名冲突会报错，已有设置、注释和其他 MCP 服务器保留。安装不依赖 Codex CLI，也不会自动重启当前会话；需在 Codex 中重新连接后验证。凭证只通过 `env_vars` 引用，补充变量使用 `--env-var NAME`。完整状态、冲突处理和项目配置限制见 [初始化说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.3.0/docs/setup.zh-CN.md#codex-原生配置与自动接入)。
 
 手工接入也可使用 Codex CLI（已有同名项时先核对；环境变量转发另按 Codex 设置配置）：
 
@@ -185,7 +229,7 @@ codex mcp add mcpcloud --url https://YOUR_INTERNAL_HOST/mcp --bearer-token-env-v
 
 本次发布不自动安装共享服务、不切换现有服务，也不提供 Docker 镜像。
 
-## 6. 开始查询
+## 7. 通过 MCP 客户端查询
 
 连接成功后先调用 `cloud_help`、`cloud_profiles` 和 `cloud_schema`，了解当前配置与操作目录；新查询可先用 `cloud_explain` 检查计划。
 
@@ -214,9 +258,9 @@ costs | scope profile in ("YOUR_PROFILE") | range last 7d | summarize sum(amount
 metrics | scope provider in ("tencent"), profile in ("YOUR_PROFILE"), region in ("YOUR_REGION") | where metric == "QCE/CVM::CpuUsage?InstanceId=YOUR_INSTANCE_ID" | range last 10m | step 10s | fields timestamp, value, unit | limit 100
 ```
 
-分页要继续使用返回的游标，直到没有继续页；`status=partial/failed` 或截断结果不能当作完整结果。更完整语法见 [DSL 说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.2.0/docs/dsl.md)。
+分页要继续使用返回的游标，直到没有继续页；`status=partial/failed` 或截断结果不能当作完整结果。更完整语法见 [DSL 说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.3.0/docs/dsl.md)。
 
-## 7. 常见问题与已知限制
+## 8. 常见问题与已知限制
 
 | 现象 | 处理 |
 | --- | --- |

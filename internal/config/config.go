@@ -93,10 +93,19 @@ func DefaultPath() (string, error) {
 }
 
 func Load(path string) (Config, error) {
+	return load(path, false)
+}
+
+// LoadRequired reports a missing file as an error for explicitly selected configurations.
+func LoadRequired(path string) (Config, error) {
+	return load(path, true)
+}
+
+func load(path string, required bool) (Config, error) {
 	cfg := Default()
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if !required && errors.Is(err, os.ErrNotExist) {
 			return cfg, nil
 		}
 		return Config{}, fmt.Errorf("read config: %w", err)

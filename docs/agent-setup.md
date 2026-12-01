@@ -2,6 +2,8 @@
 
 适用于能够执行 MCPCloud 本机命令的 Agent。v0.2.0 起提供非交互 `configure` 和 Codex 原生配置生成/自动注册。此流程不新增 MCP 工具，也不要求 Agent 通过终端模拟人工回答 `init`。
 
+从 v0.3.0 起，能够执行本机命令的 Agent 可直接运行 `mcpcloud help` 学习独立查询流程。内置帮助为英文，`mcpcloud help dsl` 提供查询示例，`mcpcloud help errors` 说明脚本如何处理 JSON、部分失败和退出码。
+
 ## 输入与权限边界
 
 1. 明确用户要配置的云平台、已有身份来源、账号/项目/订阅、区域和功能，以及配置文件位置。只补问无法从已有信息确定的事项。

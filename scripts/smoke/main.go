@@ -1,5 +1,5 @@
 // Smoke-check an extracted release, optionally through a CPU emulator.
-// Only empty/example/placeholder profiles are used; no cloud calls are performed.
+// Uses example profiles and a loopback API fixture without calling live cloud APIs.
 package main
 
 import (
@@ -28,7 +28,7 @@ var checks []string
 func main() {
 	flag.StringVar(&binary, "binary", "", "extracted executable")
 	flag.StringVar(&runner, "runner", "", "optional executable prefix, e.g. qemu-aarch64-static")
-	flag.StringVar(&version, "version", "0.2.0", "expected version")
+	flag.StringVar(&version, "version", "0.3.0", "expected version")
 	flag.StringVar(&commit, "commit", "", "expected source commit")
 	flag.StringVar(&targetOS, "os", "", "expected target OS")
 	flag.StringVar(&targetArch, "arch", "", "expected target architecture")
@@ -95,6 +95,9 @@ func smoke() error {
 		}
 	}
 	checks = append(checks, "empty and seven-cloud example configuration")
+	if err = cliSmoke(root); err != nil {
+		return err
+	}
 	if err = stdio(root); err != nil {
 		return err
 	}

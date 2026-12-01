@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"mcpcloud/internal/cloudops"
 	"mcpcloud/internal/config"
 	"mcpcloud/internal/engine"
 	"mcpcloud/internal/model"
@@ -524,7 +525,7 @@ func TestCloudProfilesAndSchemaExposeMetadataWithoutCredentialValues(t *testing.
 	if err != nil || profilesResult.IsError {
 		t.Fatalf("cloud_profiles result = (%#v, %v), want success", profilesResult, err)
 	}
-	profiles := decodeStructured[ProfilesOutput](t, profilesResult)
+	profiles := decodeStructured[cloudops.ProfilesOutput](t, profilesResult)
 	if len(profiles.Profiles) != 1 || profiles.Profiles[0].Name != "aws-prod" || profiles.Profiles[0].Provider != model.ProviderAWS {
 		t.Fatalf("cloud_profiles output = %#v, want filtered AWS profile", profiles)
 	}
@@ -536,7 +537,7 @@ func TestCloudProfilesAndSchemaExposeMetadataWithoutCredentialValues(t *testing.
 	if err != nil || schemaResult.IsError {
 		t.Fatalf("cloud_schema result = (%#v, %v), want success", schemaResult, err)
 	}
-	schema := decodeStructured[SchemaOutput](t, schemaResult)
+	schema := decodeStructured[cloudops.SchemaOutput](t, schemaResult)
 	if !reflect.DeepEqual(schema.Sources, model.Sources) {
 		t.Fatalf("cloud_schema sources = %#v, want %#v", schema.Sources, model.Sources)
 	}
@@ -570,7 +571,7 @@ func TestCloudSchemaProvidesBaselineMatrixAndFiltersBothCapabilitySets(t *testin
 	if err != nil || result.IsError {
 		t.Fatalf("filtered cloud_schema result = (%#v, %v), want success", result, err)
 	}
-	filtered := decodeStructured[SchemaOutput](t, result)
+	filtered := decodeStructured[cloudops.SchemaOutput](t, result)
 	if len(filtered.CapabilityMatrix) != 1 || filtered.CapabilityMatrix[0].Provider != model.ProviderAWS || filtered.CapabilityMatrix[0].Source != model.SourceResources {
 		t.Fatalf("filtered capability matrix = %#v, want one AWS resources baseline", filtered.CapabilityMatrix)
 	}
@@ -588,7 +589,7 @@ func TestCloudSchemaProvidesBaselineMatrixAndFiltersBothCapabilitySets(t *testin
 	if err != nil || emptyResult.IsError {
 		t.Fatalf("empty-registry cloud_schema result = (%#v, %v), want success", emptyResult, err)
 	}
-	empty := decodeStructured[SchemaOutput](t, emptyResult)
+	empty := decodeStructured[cloudops.SchemaOutput](t, emptyResult)
 	wantMatrix := len(model.Providers) * len(model.Sources)
 	if len(empty.CapabilityMatrix) != wantMatrix {
 		t.Fatalf("empty-registry capability matrix length = %d, want %d", len(empty.CapabilityMatrix), wantMatrix)
@@ -634,7 +635,7 @@ func TestCloudSchemaAndNativeReadExposeRegisteredProductOperation(t *testing.T) 
 	if err != nil || schemaResult.IsError {
 		t.Fatalf("cloud_schema result = (%#v, %v), want success", schemaResult, err)
 	}
-	schema := decodeStructured[SchemaOutput](t, schemaResult)
+	schema := decodeStructured[cloudops.SchemaOutput](t, schemaResult)
 	var product provider.Operation
 	found := false
 	for _, operation := range schema.Operations {
@@ -659,7 +660,7 @@ func TestCloudSchemaAndNativeReadExposeRegisteredProductOperation(t *testing.T) 
 	if err != nil || nativeResult.IsError {
 		t.Fatalf("cloud_native_read product result = (%#v, %v), want success", nativeResult, err)
 	}
-	native := decodeStructured[NativeOutput](t, nativeResult)
+	native := decodeStructured[cloudops.NativeOutput](t, nativeResult)
 	if native.RequestID == "" || len(native.Rows) != 1 || native.Rows[0]["kind"] != "instance" || native.NextCursor != "product-next" || native.Scanned != 7 || native.Requests != 2 {
 		t.Fatalf("cloud_native_read product output = %#v, want product row/cursor/stats", native)
 	}
@@ -700,7 +701,7 @@ func TestCloudSchemaAndNativeReadExposeRegisteredInstanceDetailOperation(t *test
 	if err != nil || schemaResult.IsError {
 		t.Fatalf("cloud_schema detail result = (%#v, %v), want success", schemaResult, err)
 	}
-	schema := decodeStructured[SchemaOutput](t, schemaResult)
+	schema := decodeStructured[cloudops.SchemaOutput](t, schemaResult)
 	var detail provider.Operation
 	found := false
 	for _, operation := range schema.Operations {
@@ -732,7 +733,7 @@ func TestCloudSchemaAndNativeReadExposeRegisteredInstanceDetailOperation(t *test
 	if err != nil || nativeResult.IsError {
 		t.Fatalf("cloud_native_read detail result = (%#v, %v), want success", nativeResult, err)
 	}
-	native := decodeStructured[NativeOutput](t, nativeResult)
+	native := decodeStructured[cloudops.NativeOutput](t, nativeResult)
 	if len(native.Rows) != 1 || native.Rows[0]["id"] != "i-1" || native.NextCursor != "detail-next" || native.Scanned != 1 || native.Requests != 1 {
 		t.Fatalf("cloud_native_read detail output = %#v, want row/cursor/stats", native)
 	}
@@ -772,7 +773,7 @@ func TestCloudSchemaAndNativeReadExposeRegisteredDatabasePostureOperation(t *tes
 	if err != nil || schemaResult.IsError {
 		t.Fatalf("cloud_schema database result = (%#v, %v), want success", schemaResult, err)
 	}
-	schema := decodeStructured[SchemaOutput](t, schemaResult)
+	schema := decodeStructured[cloudops.SchemaOutput](t, schemaResult)
 	var operation provider.Operation
 	found := false
 	for _, candidate := range schema.Operations {
@@ -804,7 +805,7 @@ func TestCloudSchemaAndNativeReadExposeRegisteredDatabasePostureOperation(t *tes
 	if err != nil || nativeResult.IsError {
 		t.Fatalf("cloud_native_read database result = (%#v, %v), want success", nativeResult, err)
 	}
-	native := decodeStructured[NativeOutput](t, nativeResult)
+	native := decodeStructured[cloudops.NativeOutput](t, nativeResult)
 	if len(native.Rows) != 1 || native.Rows[0]["kind"] != "database" || native.Rows[0]["id"] != "db-1" || native.NextCursor != "" || native.Scanned != 1 || native.Requests != 1 {
 		t.Fatalf("cloud_native_read database output = %#v, want one non-paginated row/stats", native)
 	}
@@ -834,7 +835,7 @@ func TestCloudNativeReadUsesAllowlistAndRejectsArbitraryOperationOrURL(t *testin
 	if err != nil || result.IsError {
 		t.Fatalf("registered cloud_native_read result = (%#v, %v), want success", result, err)
 	}
-	native := decodeStructured[NativeOutput](t, result)
+	native := decodeStructured[cloudops.NativeOutput](t, result)
 	if native.Scanned != 1 || native.Requests != 1 || len(native.Rows) != 1 {
 		t.Fatalf("cloud_native_read output = %#v, want one native row", native)
 	}

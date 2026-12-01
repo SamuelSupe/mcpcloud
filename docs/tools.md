@@ -52,6 +52,8 @@ Use the DSL as the primary query interface. The first request contains a `query`
 
 The result contains `query_id`, `status`, `columns`, `rows`, `coverage`, `errors`, `stats`, and an optional `next_cursor`. `status` is `ok`, `partial`, or `failed`. A partial result preserves successful rows and returns a safe per-target error with provider/profile/region, code, operation when known, and retryability.
 
+A repeated pagination cursor from a provider produces `invalid_provider_response`. The target counts as failed and the engine keeps rows from its earlier pages.
+
 For a subsequent page, send the opaque cursor according to the running tool schema:
 
 ```json
