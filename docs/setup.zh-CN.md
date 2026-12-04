@@ -29,6 +29,8 @@ Windows PowerShell 使用 `go build -o mcpcloud.exe ./cmd/mcpcloud` 和 `./mcpcl
 
 AWS 会读取共享配置文件中的 profile 名称供选择。GCP 本地默认身份使用 ADC，例如已有的 `gcloud auth application-default login`；普通 `gcloud auth login` 不是同一份 ADC。Azure 默认身份可复用已有 `az login`。AWS/GCP/Azure 的 `workload` 仍使用现有 SDK 默认链，不代表强制禁用其他身份来源。
 
+阿里云的 `default` 使用 SDK 默认凭证链。链中取得 STS 会话凭证时，范围发现会携带会话令牌读取当前账号。缺少可用凭证时，可先手动填写账号范围。
+
 `env` 默认使用各家 SDK 的标准变量名，也可填写自定义变量名。缺少变量时仍可先保存配置，但后续 `doctor` 会报告本地凭证条件不满足。GCP 的变量值应指向外部凭证文件；向导不会把该文件复制进 YAML。
 
 在线发现失败时可以手填范围。GCP/Azure 有后续页时会明确提示列表不完整；不会沿返回链接继续读取，也不会把未列出的范围视为不可用。发现只是候选提示，不证明这些范围内的所有服务权限已具备。

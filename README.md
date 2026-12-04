@@ -2,16 +2,16 @@
 
 Query cloud inventory, IAM, metrics, costs, and security configuration from a terminal or an MCP client. The same binary runs both interfaces and reads from **AWS, Google Cloud, Azure, Alibaba Cloud, Huawei Cloud, Tencent Cloud, and Volcengine**.
 
-[Download v0.4.0](https://github.com/SamuelSupe/mcpcloud/releases/tag/v0.4.0) · [中文安装指南](docs/install.zh-CN.md) · [DSL reference](docs/dsl.md) · [MCP tools](docs/tools.md)
+[Download v4.0.1](https://github.com/SamuelSupe/mcpcloud/releases/tag/v4.0.1) · [中文安装指南](docs/install.zh-CN.md) · [DSL reference](docs/dsl.md) · [MCP tools](docs/tools.md)
 
 ## Install
 
 | Platform | Intel / AMD 64-bit | ARM64 |
 | --- | --- | --- |
-| Linux | [amd64 · tar.gz](https://github.com/SamuelSupe/mcpcloud/releases/download/v0.4.0/mcpcloud_v0.4.0_linux_amd64.tar.gz) | [arm64 · tar.gz](https://github.com/SamuelSupe/mcpcloud/releases/download/v0.4.0/mcpcloud_v0.4.0_linux_arm64.tar.gz) |
-| Windows | [amd64 · zip](https://github.com/SamuelSupe/mcpcloud/releases/download/v0.4.0/mcpcloud_v0.4.0_windows_amd64.zip) | [arm64 · zip](https://github.com/SamuelSupe/mcpcloud/releases/download/v0.4.0/mcpcloud_v0.4.0_windows_arm64.zip) |
+| Linux | [amd64 · tar.gz](https://github.com/SamuelSupe/mcpcloud/releases/download/v4.0.1/mcpcloud_v4.0.1_linux_amd64.tar.gz) | [arm64 · tar.gz](https://github.com/SamuelSupe/mcpcloud/releases/download/v4.0.1/mcpcloud_v4.0.1_linux_arm64.tar.gz) |
+| Windows | [amd64 · zip](https://github.com/SamuelSupe/mcpcloud/releases/download/v4.0.1/mcpcloud_v4.0.1_windows_amd64.zip) | [arm64 · zip](https://github.com/SamuelSupe/mcpcloud/releases/download/v4.0.1/mcpcloud_v4.0.1_windows_arm64.zip) |
 
-Verify the archive against the [SHA256 checksums](https://github.com/SamuelSupe/mcpcloud/releases/download/v0.4.0/SHA256SUMS), extract it, and open a terminal in the extracted directory. The examples below use `./mcpcloud`. In PowerShell use `.\mcpcloud.exe`.
+Verify the archive against the [SHA256 checksums](https://github.com/SamuelSupe/mcpcloud/releases/download/v4.0.1/SHA256SUMS), extract it, and open a terminal in the extracted directory. The examples below use `./mcpcloud`. In PowerShell use `.\mcpcloud.exe`.
 
 ## Run your first query
 
@@ -58,7 +58,7 @@ For example, find storage resources where the adapter has established anonymous 
 ```
 
 > [!IMPORTANT]
-> For CSPM decisions, check both the field's evidence and the completeness of the scan. A missing field is unknown. An empty result with target errors or `stats.truncated=true` cannot establish that every resource passed. Available fields and required permissions vary by provider. [Provider coverage](docs/providers.md) · [CSPM evidence gaps](https://github.com/SamuelSupe/mcpcloud/blob/v0.4.0/docs/cspm-todo.md)
+> For CSPM decisions, check both the field's evidence and the completeness of the scan. A missing field is unknown. An empty result with target errors or `stats.truncated=true` cannot establish that every resource passed. Available fields and required permissions vary by provider. [Provider coverage](docs/providers.md) · [CSPM evidence gaps](https://github.com/SamuelSupe/mcpcloud/blob/v4.0.1/docs/cspm-todo.md)
 
 ## Use the CLI in a script or agent
 
@@ -93,4 +93,4 @@ Configure the client to launch that command. For Codex, preview the native TOML 
 | Preview a plan and execute a bounded query | `cloud_explain`, `cloud_query` |
 | Read a registered service operation with typed parameters | `cloud_native_read` |
 
-Both interfaces enforce configured scopes, operation allowlists, and execution limits. Audit records identify the request, target, outcome, and request counts. The read interfaces expose normalized metadata and evidence while keeping secrets and raw provider responses out of results. [MCP input and output schemas](docs/tools.md) · [Release notes](https://github.com/SamuelSupe/mcpcloud/releases/tag/v0.4.0)
+Both interfaces enforce configured scopes, operation allowlists, and execution limits. Audit records identify the request, target, outcome, and request counts. The read interfaces expose normalized metadata and evidence while keeping secrets and raw provider responses out of results. [MCP input and output schemas](docs/tools.md) · [Release notes](https://github.com/SamuelSupe/mcpcloud/releases/tag/v4.0.1)

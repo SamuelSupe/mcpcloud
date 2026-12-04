@@ -1,5 +1,9 @@
 # Changelog
 
+## [v4.0.1](docs/releases/v4.0.1.md) — 2026-12-04
+
+- 修复阿里云使用 `default` 凭证来源时初始化 Resource Center 客户端触发的 panic。账号范围发现可使用 SDK 默认凭证链中的会话凭证。缺少凭证时返回错误并提示手动填写范围。
+
 ## [v0.4.0](docs/releases/v0.4.0.md) — 2026-12-04
 
 - 修复 DSL 大整数筛选与排序、数值分组和费用聚合的精度问题。排序复用首个排序字段的值，CLI 与 MCP 保留相同的 JSON 数值。
