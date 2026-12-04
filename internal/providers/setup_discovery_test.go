@@ -70,6 +70,59 @@ func TestSetupIdentityDiscoveryUsesCurrentCredentialAndReadOnlyActions(t *testin
 	}
 }
 
+func TestSetupAlibabaDefaultCredentialDiscovery(t *testing.T) {
+	for _, scenario := range []struct {
+		name                     string
+		accessKey, secret, token string
+	}{
+		{name: "no credential"},
+		{name: "environment STS", accessKey: "fixture-ak", secret: "fixture-sk", token: "fixture-sts"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Setenv("ALIBABA_CLOUD_ACCESS_KEY_ID", scenario.accessKey)
+			t.Setenv("ALIBABA_CLOUD_ACCESS_KEY_SECRET", scenario.secret)
+			t.Setenv("ALIBABA_CLOUD_SECURITY_TOKEN", scenario.token)
+			t.Setenv("ALIBABA_CLOUD_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "absent"))
+			t.Setenv("ALIBABA_CLOUD_CLI_PROFILE_DISABLED", "true")
+			t.Setenv("ALIBABA_CLOUD_ECS_METADATA_DISABLED", "true")
+			t.Setenv("ALIBABA_CLOUD_CREDENTIALS_URI", "")
+			t.Setenv("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "")
+			t.Setenv("ALIBABA_CLOUD_OIDC_TOKEN_FILE", "")
+			t.Setenv("ALIBABA_CLOUD_ROLE_ARN", "")
+
+			previous := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = previous })
+			calls := 0
+			http.DefaultTransport = providerTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if r.URL.Host != "sts.cn-hangzhou.aliyuncs.com" || r.URL.Scheme != "https" {
+					t.Fatalf("unexpected endpoint: %s://%s", r.URL.Scheme, r.URL.Host)
+				}
+				if err := r.ParseForm(); err != nil {
+					t.Fatal(err)
+				}
+				if r.Form.Get("Action") != "GetCallerIdentity" || r.Form.Get("SecurityToken") != scenario.token {
+					t.Fatal("unexpected STS action or session-token handling")
+				}
+				return providerTestHTTPResponse(r, `{"AccountId":"12345"}`), nil
+			})
+
+			result, err := DiscoverSetup(context.Background(), config.Profile{
+				Provider: model.ProviderAlibaba, Credential: config.Credential{Source: "default"},
+			})
+			if scenario.accessKey == "" {
+				if err == nil || err.Error() != "scope discovery failed; enter scope IDs manually" || calls != 0 {
+					t.Fatalf("expected safe discovery error without an outbound request, got err=%v, calls=%d", err, calls)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(result.Scopes, []string{"12345"}) || calls != 1 {
+				t.Fatalf("result = %#v, err = %v, calls = %d", result, err, calls)
+			}
+		})
+	}
+}
+
 func TestSetupAWSDiscoveryUsesSelectedSharedProfileRegion(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.Contains(r.Header.Get("Authorization"), "/us-west-2/sts/") {
