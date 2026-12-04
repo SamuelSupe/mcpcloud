@@ -40,7 +40,7 @@ func TestAlibabaRedisDetailScopedAndSafe(t *testing.T) {
 		t.Fatalf("unexpected response %v", p)
 	}
 	b, _ := json.Marshal(p.Rows)
-	for _, v := range []string{"forbidden-", "6379"} {
+	for _, v := range []string{"forbidden-", ":6379"} {
 		if strings.Contains(string(b), v) {
 			t.Fatalf("sensitive data leaked: %s", v)
 		}

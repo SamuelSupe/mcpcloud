@@ -42,7 +42,7 @@ Help topics (mcpcloud help TOPIC):
   explain      Check a DSL query locally
   query        Execute a DSL query and return JSON
   native-read  Run a registered native operation or continue a native list
-  dsl          Examples for resources, IAM, metrics, and costs
+  dsl          Examples for resources, IAM, metrics, costs, and network rules
   errors       Interpret JSON results, diagnostics, and exit codes
 
 Other commands: init, configure, doctor, validate-config, probe-profile,
@@ -86,7 +86,9 @@ the registered native operation names and their allowed JSON parameters.
 
   mcpcloud schema --config config.yaml --provider aws --source resources
 
-SOURCE: resources, iam, metrics, costs. KIND selects a normalized resource kind.
+SOURCE: resources, iam, metrics, costs, network_rules, storage_access,
+        database_posture or audit_posture.
+KIND selects a normalized resource kind.
 `,
 	"explain": `Usage: mcpcloud explain [--config PATH] (DSL | --file PATH)
 
@@ -102,7 +104,9 @@ Replace aws-prod with a configured profile name. Put options before a DSL argume
 
 Executes the DSL using configured cloud profiles. Set --timeout only within
 the configured maximum. Use --file - for standard input. A single result
-contains all matching rows within DSL and execution bounds.
+contains all matching rows within DSL and execution bounds. Without sort or
+summarize, each target can stop after finding enough matches for limit. Check
+stats.truncated before treating the result as a complete inventory.
 
   mcpcloud query --config config.yaml --timeout 60s 'resources | scope profile in ("aws-prod", "gcp-prod") | fields provider, id | limit 20'
   mcpcloud query --config config.yaml --file inventory.dsl
@@ -129,6 +133,11 @@ size, adding --cursor with the returned value. Treat cursor values as opaque.
   mcpcloud native-read --config config.yaml --profile tencent-prod --operation tencent.cvm.list_instances --region ap-singapore --page-size 50 --cursor 'NEXT_CURSOR'
 
 Replace profile names, regions, INSTANCE_ID, and NEXT_CURSOR with your values.
+
+For source-specific CSPM evidence, use client_public_ipv4 with
+azure.storage.blob_containers.get or gcp.sql.instances.get. It evaluates
+reported configuration for a direct public connection. Read attributes.evidence
+to distinguish a collected result from unknown.
 `,
 	"dsl": `DSL examples
 
@@ -150,6 +159,55 @@ Metrics (provider-specific selector and a time range):
 
 Costs (group amount aggregates by currency):
   mcpcloud query --config config.yaml 'costs | scope profile in ("aws-prod", "gcp-prod") | range "2026-08-01" to "2026-08-08" | summarize sum(amount) by provider, currency, service'
+
+Amounts and totals are JSON numbers. Use a decimal-aware JSON reader for billing
+amounts and an integer-aware reader for large IDs or byte counts.
+
+Network rules (all seven providers):
+  mcpcloud query --config config.yaml 'network_rules | scope profile in ("aws-prod") | where attributes.direction == "ingress" | fields id, region, attributes.group_id, attributes.peer_cidr, attributes.protocol, attributes.port_from, attributes.port_to | limit 20'
+
+Discover supported cloud scopes, fields, and permissions with
+schema --source network_rules. GCP firewall rules use global project scope.
+Group read errors include errors[].resource_id when available.
+
+Storage access (all seven providers):
+  mcpcloud query --config config.yaml 'storage_access | scope profile in ("azure-prod") | where attributes.anonymous_read == true | fields id, attributes.container_public_access | limit 20'
+
+Discover fields and permissions with schema --source storage_access. Replace
+azure-prod with an Azure profile. Use attributes.evidence with ACL and
+policy fields to distinguish collected grants from effective access.
+AWS and Tencent Cloud require an exact region per storage target.
+
+Managed database posture (AWS, GCP, Azure, Huawei Cloud):
+  mcpcloud query --config config.yaml 'database_posture | scope profile in ("aws-prod", "gcp-prod") | where attributes.posture.publicly_accessible == true | fields provider, id, region, attributes.posture, attributes.evidence | limit 20'
+
+Use schema --source database_posture to find the fields and permissions for
+each cloud. Public endpoint evidence describes configuration. A missing
+posture field requires checking its evidence state before classifying it.
+
+Add | include backups to collect completion times for AWS Backup recovery
+points, standard Cloud SQL, Azure PostgreSQL Flexible Server, or Huawei Cloud
+RDS. For Cloud SQL Enhanced the stage reports backup consistency time in
+last_successful_backup_consistency_at. Discover extra permissions in
+backup_query_permissions. Scope by profile and region to bound the reads.
+
+  mcpcloud explain --config config.yaml 'database_posture | scope profile in ("gcp-prod") | include backups | fields id, attributes.posture.last_successful_backup_at, attributes.evidence.last_successful_backup_at'
+
+Resource detail evidence:
+  mcpcloud explain --config config.yaml 'resources | scope profile in ("aws-prod") | include posture | where kind == "cluster" | fields id, attributes.posture, attributes.evidence'
+
+IAM evidence uses iam | include posture. Discover supported role and
+assignment fields with schema --source iam.
+
+Audit posture across clouds:
+  mcpcloud query --config config.yaml 'audit_posture | scope profile in ("aws-prod", "gcp-prod") | fields provider, id, attributes.posture, attributes.evidence'
+
+Replace aws-prod and gcp-prod with configured profiles. Use schema --source
+audit_posture to inspect scopes and permissions. Check delivery_status and
+inherited_configuration in attributes.evidence.
+
+Replace aws-prod with a configured profile. Use schema --source resources
+--kind cluster or --kind instance to inspect resource_posture coverage.
 `,
 	"errors": `Read results and exit codes
 
@@ -158,16 +216,26 @@ stderr. Capture stdout and the exit code separately in scripts.
 
   mcpcloud query --config config.yaml --file inventory.dsl > result.json
 
-For query, exit code 0 means status "ok". A "partial" or "failed" query writes
-the result and exits 1. Check coverage and errors before using rows. Check
-stats.truncated even on success: a result limit or an execution budget can
-restrict the returned rows. stats.returned counts the rows in the JSON result.
+query and native-read write schema_version, command, request_id, status, and
+scope. Exit code 0 means status "ok". On "partial" or "failed", read
+error.code and error.retryable and expect exit code 1. A completed query
+keeps its rows, coverage, and per-target errors even on exit code 1. Check
+stats.truncated before using rows. stats.returned counts the rows in the result.
+If every target fails before returning a page, query returns no count. A successful
+empty inventory returns zero for an ungrouped count. An unencodable cloud
+result returns invalid_provider_response and the original request_id.
 
 A repeated pagination cursor from a cloud API produces invalid_provider_response.
 The result keeps rows from earlier pages and marks the affected target as failed.
 
-Input, configuration, and native read errors exit 1 with a diagnostic on stderr.
-A command that fails before producing a result leaves stdout empty. A help
-command writes English text to stdout and exits 0 for a known topic.
+If AWS Resource Explorer reaches its upstream limit, query reports
+stats.truncated, coverage.incomplete, and errors[].code upstream_result_limit.
+Native Resource Explorer pages report the same condition in incomplete and
+keep any next_cursor. Use a narrower resource-type filter or direct inventory.
+
+Input, configuration, and native read errors also produce versioned JSON for
+query and native-read. Scope lists known selectors. An empty scope means the
+selectors could not be determined. Stderr carries audit logs and diagnostics.
+A help command writes English text to stdout and exits 0 for a known topic.
 `,
 }

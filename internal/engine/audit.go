@@ -62,7 +62,8 @@ func NewSlogAuditSink(logger *slog.Logger) AuditSink {
 	})
 }
 
-func auditError(err error) (code string, retryable bool) {
+// ProviderErrorDetails returns a log-safe code and retryability for a provider failure.
+func ProviderErrorDetails(err error) (code string, retryable bool) {
 	if err == nil {
 		return "", false
 	}
@@ -114,15 +115,23 @@ func (e *Engine) recordAudit(ctx context.Context, event AuditEvent, page provide
 	event.Status = "ok"
 	if err != nil {
 		event.Status = "failed"
-		event.ErrorCode, event.Retryable = auditError(err)
+		event.ErrorCode, event.Retryable = ProviderErrorDetails(err)
+	} else if page.Incomplete != nil {
+		event.Status = "partial"
+		event.ErrorCode, event.Retryable = ProviderErrorDetails(page.Incomplete)
 	}
 	e.audit.Record(ctx, event)
 }
 
 func operationForSource(adapter provider.Adapter, source model.Source) string {
 	for _, capability := range adapter.Capabilities() {
-		if capability.Source == source && len(capability.Operations) > 0 {
-			return capability.Operations[0]
+		if capability.Source == source {
+			if capability.QueryOperation != "" {
+				return capability.QueryOperation
+			}
+			if len(capability.Operations) > 0 {
+				return capability.Operations[0]
+			}
 		}
 	}
 	return string(source)

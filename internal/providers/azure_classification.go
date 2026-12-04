@@ -10,6 +10,8 @@ func classifyAzure(resourceType string) (string, string) {
 		return "compute", "instance"
 	case "microsoft.compute/disks":
 		return "compute", "disk"
+	case "microsoft.compute/snapshots":
+		return "compute", "snapshot"
 	case "microsoft.storage/storageaccounts":
 		return "storage", "bucket"
 	case "microsoft.storage/storageaccounts/blobservices/containers":

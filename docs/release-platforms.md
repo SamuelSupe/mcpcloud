@@ -15,6 +15,10 @@ v0.2.0 覆盖上述四种 64 位平台，386、ARMv7、macOS 暂未提供。amd6
 
 [GitHub 标准运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)提供 `windows-2025`、`windows-11-arm`、`ubuntu-24.04`、`ubuntu-24.04-arm`。公开仓库使用标准运行器免费。本工作流只用这些运行器，不启用 larger runner 或注入云凭证。
 
+## v0.4.0 程序包
+
+提供 Linux 和 Windows 的 amd64、arm64 四种包。通过发布页的 `release-manifest.json` 核对目标平台、源提交及归档哈希。运行验证记录与程序包使用同一版本和提交。[下载与验证附件](https://github.com/SamuelSupe/mcpcloud/releases/tag/v0.4.0)
+
 ## v0.3.0 程序包
 
 沿用上表四个目标架构。下载和实际运行验证见 [v0.3.0 GitHub Release](https://github.com/SamuelSupe/mcpcloud/releases/tag/v0.3.0)。真实云 API 权限以目标账号的配置及运行结果为准。

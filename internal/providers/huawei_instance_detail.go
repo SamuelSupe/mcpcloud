@@ -13,10 +13,6 @@ import (
 	"mcpcloud/internal/provider"
 )
 
-type huaweiECSDetailAPI interface {
-	ShowServer(*ecsmodel.ShowServerRequest) (*ecsmodel.ShowServerResponse, error)
-}
-
 func (a *huaweiAdapter) showServerDetail(ctx context.Context, request provider.NativeRequest, spec instanceDetailSpec) (provider.Page, error) {
 	if err := validateInstanceDetailRequest(spec, request); err != nil {
 		return provider.Page{}, err
@@ -45,17 +41,19 @@ func (a *huaweiAdapter) showServerDetail(ctx context.Context, request provider.N
 	if err != nil {
 		return provider.Page{}, err
 	}
-	hc, err := ecs.EcsClientBuilder().WithRegion(region).WithCredential(credential).WithHttpConfig(huaweiHTTPConfig(ctx)).SafeBuild()
+	hc, err := ecs.EcsClientBuilder().WithRegion(region).WithCredential(credential).WithHttpConfig(huaweiHTTPConfig(ctx).WithHttpRoundTripper(huaweiRDSRequestTransport{ctx})).SafeBuild()
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "authentication_error", Operation: spec.operation, Message: err.Error()}
 	}
-	var client huaweiECSDetailAPI = ecs.NewEcsClient(hc)
-	response, err := client.ShowServer(&ecsmodel.ShowServerRequest{ServerId: serverID})
+	response, err := ecs.NewEcsClient(hc).ShowServer(&ecsmodel.ShowServerRequest{ServerId: serverID})
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "huawei_api_error", Operation: spec.operation, Message: err.Error(), Retryable: containsAny(strings.ToLower(err.Error()), "throttl", "timeout")}
 	}
 	if response == nil || response.Server == nil || response.Server.Id == "" {
 		return provider.Page{Requests: 1}, &provider.Error{Code: "not_found", Operation: spec.operation, Message: "ECS server was not returned"}
+	}
+	if response.Server.Id != serverID || (response.Server.TenantId != "" && response.Server.TenantId != project) {
+		return provider.Page{Requests: 1}, &provider.Error{Code: "invalid_provider_response", Operation: spec.operation, Message: "ECS returned an unexpected server identity or project"}
 	}
 	return provider.Page{Rows: []map[string]any{a.huaweiServerDetailRow(*response.Server, regionID, project)}, Scanned: 1, Requests: 1}, nil
 }
@@ -103,6 +101,11 @@ func (a *huaweiAdapter) huaweiServerDetailRow(detail ecsmodel.ServerDetail, regi
 	attributes["os_type"] = detail.Metadata["os_type"]
 	attributes["deletion_protection"] = detail.Locked
 	setRelated(row, "security_group_ids", securityGroups)
+	volumes := make([]string, 0, len(detail.OsExtendedVolumesvolumesAttached))
+	for _, volume := range detail.OsExtendedVolumesvolumesAttached {
+		volumes = append(volumes, volume.Id)
+	}
+	setRelated(row, "volume_ids", volumes)
 	row["native"].(map[string]any)["instance_type"] = instanceType
 	return row
 }

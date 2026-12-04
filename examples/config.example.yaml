@@ -73,6 +73,8 @@ profiles:
         HUAWEICLOUD_SDK_SECURITY_TOKEN: HUAWEICLOUD_SDK_SECURITY_TOKEN
     scopes:
       projects: [example-project]
+      # Replace this placeholder with the account domain ID for OBS storage_access.
+      accounts: ["00000000000000000000000000000000"]
     options:
       # Required for Huawei costs; explicitly choose china or intl (there is no default).
       billing_site: china

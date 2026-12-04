@@ -48,8 +48,11 @@ func init() {
 func (a *huaweiAdapter) Provider() model.Provider { return model.ProviderHuawei }
 func (a *huaweiAdapter) Profile() string          { return a.name }
 func (a *huaweiAdapter) Capabilities() []provider.Capability {
-	c := capabilities(model.ProviderHuawei, huaweiResourcesOperation, huaweiMetricsOperation, huaweiCostsOperation)
+	c := capabilities(model.ProviderHuawei, huaweiResourcesOperation, huaweiMetricsOperation, huaweiCostsOperation, a.profile)
 	for i := range c {
+		if c[i].Source == model.SourceIAM {
+			c[i].Operations = append(c[i].Operations, huaweiIAMPolicyOperation, huaweiIAMAuthorizationSchemaOperation)
+		}
 		if c[i].Source == model.SourceMetrics && len(a.profile.Scopes.Projects) == 0 {
 			c[i].Status = "not_configured"
 			c[i].Notes = "requires at least one scopes.projects entry for the project-scoped CES API"
@@ -58,11 +61,21 @@ func (a *huaweiAdapter) Capabilities() []provider.Capability {
 			c[i].Status = "not_configured"
 			c[i].Notes = "requires options.billing_site to select the china or international BSS endpoint"
 		}
+		if c[i].Source == model.SourceNetworkRules && (len(a.profile.Scopes.Projects) == 0 || !a.allowsNetworkRules()) {
+			c[i].Status = "not_configured"
+		}
+		if c[i].Source == model.SourceStorageAccess && (len(a.profile.Scopes.Accounts) != 1 || !storageAccessAllowed(a.profile, "obs")) {
+			c[i].Status = "not_configured"
+		}
+		if c[i].Source == model.SourceDatabasePosture && (len(a.profile.Scopes.Projects) == 0 || !databasePostureAllowed(a.profile, "rds")) {
+			c[i].Status = "not_configured"
+		}
 	}
 	return c
 }
 func (a *huaweiAdapter) Operations() []provider.Operation {
 	operations := []provider.Operation{operation(huaweiResourcesOperation, model.ProviderHuawei, "rms", "List Huawei Cloud resources through RMS", map[string]any{"region": map[string]any{"type": "string"}, "type": map[string]any{"type": "string"}, "id": map[string]any{"type": "string"}, "name": map[string]any{"type": "string"}, "enterprise_project_id": map[string]any{"type": "string"}})}
+	operations = append(operations, regionalDiskOperations(a.Provider())...)
 	operations = append(operations, nativeProductOperations(model.ProviderHuawei, "rms")...)
 	operations = append(operations, instanceDetailOperations(model.ProviderHuawei)...)
 	operations = append(operations,
@@ -70,7 +83,11 @@ func (a *huaweiAdapter) Operations() []provider.Operation {
 		operation(huaweiCCENodePoolsOperation, model.ProviderHuawei, "cce", "List node pools in one Huawei CCE cluster", detailParameters("project_id", "cluster_id")),
 	)
 	operations = append(operations, huaweiNetworkAndDCSOperations()...)
+	operations = append(operations, operation(provider.HuaweiSecurityGroupRulesOperation, model.ProviderHuawei, "vpc", "List normalized VPC V3 security group rules for one project and region", detailParameters("project_id")))
 	operations = append(operations, huaweiOBSOperations()...)
+	storage := operation(provider.HuaweiBucketAccessOperation, model.ProviderHuawei, "obs", "Verify an owned OBS bucket and read ACL, policy public status and public access block", detailParameters("bucket_name"))
+	storage.RequestsPerRead = obsAccessRequests
+	operations = append(operations, storage, objectACLOperation(a.Provider()))
 	operations = append(operations, huaweiCESOperations()...)
 	operations = append(operations,
 		operation(huaweiELBListOperation, model.ProviderHuawei, "elb", "List Huawei ELB load balancers", detailParameters("project_id")),
@@ -78,12 +95,30 @@ func (a *huaweiAdapter) Operations() []provider.Operation {
 		operation(huaweiELBPoolsOperation, model.ProviderHuawei, "elb", "List Huawei ELB backend pools", detailParameters("project_id")),
 		operation(huaweiELBMembersOperation, model.ProviderHuawei, "elb", "List members and health states in one Huawei ELB backend pool", detailParameters("project_id", "pool_id")),
 	)
+	operations = append(operations, regionalAuditOperation(a.Provider()), huaweiCTSArchiveSpec(), huaweiCTSLTSSpec())
+	operations = append(operations, huaweiRDSTLSSpec(), huaweiPostgresHBASpec())
+	operations = append(operations, huaweiIAMOperations()...)
 	return append(operations, deepDetailOperations(model.ProviderHuawei)...)
 }
 func (a *huaweiAdapter) Readiness(context.Context) model.ProfileStatus {
 	return readiness(a.name, model.ProviderHuawei, a.profile, []string{"HUAWEICLOUD_SDK_AK", "HUAWEICLOUD_SDK_SK"})
 }
 func (a *huaweiAdapter) Query(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
+	if req.Source == model.SourceAuditPosture {
+		return a.queryAuditPosture(ctx, req)
+	}
+	if req.Source == model.SourceDatabasePosture {
+		return a.listRDSPosture(ctx, req)
+	}
+	if req.Source == model.SourceStorageAccess {
+		return a.scanOBSAccess(ctx, req)
+	}
+	if req.Source == model.SourceNetworkRules {
+		if len(req.Accounts) != 1 {
+			return provider.Page{}, &provider.Error{Code: "invalid_scope", Operation: provider.HuaweiSecurityGroupRulesOperation, Message: "Huawei network rules require one configured project per target"}
+		}
+		return a.listSecurityGroupRules(ctx, req.Accounts[0], req.Region, req.PageToken, req.Limit)
+	}
 	if req.Source == model.SourceMetrics {
 		return a.queryMetrics(ctx, req)
 	}
@@ -108,6 +143,47 @@ func (a *huaweiAdapter) Query(ctx context.Context, req provider.QueryRequest) (p
 	return page, err
 }
 func (a *huaweiAdapter) NativeRead(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {
+	if req.Operation == huaweiIAMPolicyOperation || req.Operation == huaweiIAMAuthorizationSchemaOperation {
+		for _, op := range huaweiIAMOperations() {
+			if req.Operation == op.Name {
+				return a.readIAMEvidence(ctx, req, op)
+			}
+		}
+	}
+	if req.Operation == huaweiRDSTLSOperation {
+		return a.readRDSTLSParameters(ctx, req)
+	}
+	if req.Operation == huaweiPostgresHBAOperation {
+		return a.evaluatePostgresHBA(ctx, req)
+	}
+	if req.Operation == provider.HuaweiObjectACLOperation {
+		return a.readOBSObjectACL(ctx, req)
+	}
+	if req.Operation == provider.HuaweiDiskPostureOperation || req.Operation == provider.HuaweiSnapshotPostureOperation {
+		return a.readRegionalDisk(ctx, req)
+	}
+	if req.Operation == huaweiAuditOperation {
+		return a.readCTSTrackers(ctx, req)
+	}
+	if req.Operation == huaweiCTSLTSOperation {
+		return a.readCTSLTS(ctx, req)
+	}
+	if req.Operation == huaweiCTSArchiveOperation {
+		return a.readCTSArchive(ctx, req)
+	}
+	if req.Operation == provider.HuaweiBucketAccessOperation {
+		return a.readOBSAccess(ctx, req)
+	}
+	if req.Operation == provider.HuaweiSecurityGroupRulesOperation {
+		if err := (provider.Operation{Name: req.Operation, Parameters: detailParameters("project_id")}).ValidateParams(req.Params); err != nil {
+			return provider.Page{}, &provider.Error{Code: "invalid_parameter", Operation: req.Operation, Message: err.Error()}
+		}
+		project, err := nativeIdentifier(req.Params, "project_id")
+		if err != nil {
+			return provider.Page{}, deepParameterError(req.Operation, err)
+		}
+		return a.listSecurityGroupRules(ctx, project, req.Region, req.PageToken, req.Limit)
+	}
 	if req.Operation == huaweiCCENodesOperation {
 		return a.listCCENodes(ctx, req)
 	}

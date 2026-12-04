@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -19,6 +20,57 @@ type ackMonitoringStub struct {
 	cluster, addon string
 	calls          int
 	request        *requests.CommonRequest
+}
+
+func TestAlibabaACKAuditVerifiesClusterBeforeReadingDestination(t *testing.T) {
+	t.Setenv("ALIBABA_CLOUD_ACCESS_KEY_ID", "fixture")
+	t.Setenv("ALIBABA_CLOUD_ACCESS_KEY_SECRET", "fixture")
+	const region = "cn-hangzhou"
+	previous := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	clusterRegion := region
+	auditReads := 0
+	mode := "on"
+	http.DefaultTransport = providerTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case r.URL.Host == "sts.cn-hangzhou.aliyuncs.com":
+			return providerTestHTTPResponse(r, `{"AccountId":"123"}`), nil
+		case r.URL.Host == "cs."+region+".aliyuncs.com" && r.Method == http.MethodGet:
+			switch r.URL.Path {
+			case "/clusters/c-test":
+				return providerTestHTTPResponse(r, `{"cluster_id":"c-test","region_id":"`+clusterRegion+`","name":"test"}`), nil
+			case "/clusters/c-test/audit":
+				auditReads++
+				if mode == "off" {
+					return providerTestHTTPResponse(r, `{"audit_enabled":false}`), nil
+				}
+				return providerTestHTTPResponse(r, `{"audit_enabled":true,"sls_project_name":"k8s-log-c-test\n","audit_event":"raw-event"}`), nil
+			}
+		}
+		return nil, fmt.Errorf("unexpected ACK audit request: %s %s", r.Method, r.URL)
+	})
+	a := &alibabaAdapter{name: "test", profile: config.Profile{Credential: config.Credential{Source: "env"},
+		Scopes: config.Scopes{Accounts: []string{"123"}}, Regions: []string{region}, Services: []string{"kubernetes"},
+	}}
+	req := provider.NativeRequest{Operation: alibabaACKAuditOperation, Region: region, RequestBudget: 3, Params: map[string]any{"cluster_id": "c-test"}}
+	for _, enabled := range []bool{true, false} {
+		page, err := a.NativeRead(context.Background(), req)
+		if err != nil || len(page.Rows) != 1 || page.Requests != 3 || page.Incomplete != nil {
+			t.Fatalf("unexpected ACK audit result: %+v %v", page, err)
+		}
+		attrs := page.Rows[0]["attributes"].(map[string]any)
+		posture := attrs["posture"].(map[string]any)
+		state := attrs["evidence"].(map[string]any)
+		if posture["audit_enabled"] != enabled || (posture["audit_sls_project"] == "k8s-log-c-test") != enabled ||
+			state["delivery_status"] != "not_collected" || strings.Contains(fmt.Sprint(attrs), "raw-event") {
+			t.Fatalf("incorrect ACK configuration: %+v", attrs)
+		}
+		mode = "off"
+	}
+	clusterRegion, auditReads = "cn-shanghai", 0
+	if _, err := a.NativeRead(context.Background(), req); !hasProviderErrorCode(err, "invalid_provider_response") || auditReads != 0 {
+		t.Fatalf("foreign cluster reached the ACK audit API: %v", err)
+	}
 }
 
 func (s *ackMonitoringStub) DescribeClusterDetail(r *cs.DescribeClusterDetailRequest) (*cs.DescribeClusterDetailResponse, error) {

@@ -45,6 +45,10 @@ var newVolcengineRDSDetailClient = func(sess *session.Session) volcengineRDSDeta
 var newVolcengineRedisDetailClient = func(sess *session.Session) volcengineRedisDetailAPI { return redis.New(sess) }
 var newVolcengineVKEDetailClient = func(sess *session.Session) volcengineVKEDetailAPI { return vke.New(sess) }
 var newVolcengineTOSDetailClient = func(profile config.Profile, region, operation string) (volcengineTOSDetailAPI, error) {
+	return openVolcengineTOSClient(profile, region, operation)
+}
+
+func openVolcengineTOSClient(profile config.Profile, region, operation string, options ...volctos.ClientOption) (*volctos.ClientV2, error) {
 	access := envValue(profile, "VOLCENGINE_ACCESS_KEY_ID", "VOLCENGINE_ACCESS_KEY_ID")
 	secret := envValue(profile, "VOLCENGINE_SECRET_ACCESS_KEY", "VOLCENGINE_SECRET_ACCESS_KEY")
 	if access == "" || secret == "" {
@@ -52,12 +56,12 @@ var newVolcengineTOSDetailClient = func(profile config.Profile, region, operatio
 	}
 	credentials := volctos.NewStaticCredentials(access, secret)
 	credentials.WithSecurityToken(envValue(profile, "VOLCENGINE_SESSION_TOKEN", "VOLCENGINE_SESSION_TOKEN"))
-	client, err := volctos.NewClientV2(
-		fmt.Sprintf("https://tos-%s.volces.com", region),
+	options = append([]volctos.ClientOption{
 		volctos.WithRegion(region),
 		volctos.WithCredentials(credentials),
 		volctos.WithMaxRetryCount(0),
-	)
+	}, options...)
+	client, err := volctos.NewClientV2(fmt.Sprintf("https://tos-%s.volces.com", region), options...)
 	if err != nil {
 		return nil, &provider.Error{Code: "authentication_error", Operation: operation, Message: err.Error()}
 	}
@@ -139,6 +143,9 @@ func (a *volcengineAdapter) readDeepDetail(ctx context.Context, nativeRequest pr
 	})
 	if err != nil {
 		return provider.Page{}, volcengineDeepError(spec.operation, err)
+	}
+	if output == nil {
+		return provider.Page{Requests: 1}, invalidDatabaseResponse(spec.operation, "VKE omitted the cluster list response")
 	}
 	for _, cluster := range output.Items {
 		if cluster != nil && volc.StringValue(cluster.Id) == id {
@@ -303,6 +310,7 @@ func volcengineFlagEnabled(value string) bool {
 
 func (a *volcengineAdapter) volcengineVKEDetailRow(detail *vke.ItemForListClustersOutput, region, account string) map[string]any {
 	row := newDeepDetailRow(a.Provider(), a.name, volc.StringValue(detail.Id), volc.StringValue(detail.Name), "vke", "VKE::Cluster", "kubernetes", "cluster", region, account)
+	row["attributes"].(map[string]any)["evidence"] = map[string]any{"secrets_encryption_key_manager": "unavailable"}
 	if detail.Status != nil {
 		row["state"] = strings.ToLower(volc.StringValue(detail.Status.Phase))
 	}
@@ -322,9 +330,26 @@ func (a *volcengineAdapter) volcengineVKEDetailRow(detail *vke.ItemForListCluste
 		attributes["vpc_id"] = volc.StringValue(detail.ClusterConfig.VpcId)
 		setRelated(row, "subnet_ids", volcStringValues(detail.ClusterConfig.SubnetIds))
 		setRelated(row, "security_group_ids", volcStringValues(detail.ClusterConfig.SecurityGroupIds))
-		setPosture(row, "public_endpoint_enabled", volc.BoolValue(detail.ClusterConfig.ApiServerPublicAccessEnabled))
-		setPosture(row, "private_endpoint_enabled", detail.ClusterConfig.ApiServerEndpoints != nil && detail.ClusterConfig.ApiServerEndpoints.PrivateIp != nil)
-		setPosture(row, "resource_public_access_default_enabled", volc.BoolValue(detail.ClusterConfig.ResourcePublicAccessDefaultEnabled))
+		setPostureBool(row, "public_endpoint_enabled", detail.ClusterConfig.ApiServerPublicAccessEnabled)
+		if endpoints := detail.ClusterConfig.ApiServerEndpoints; endpoints != nil {
+			setPosture(row, "private_endpoint_enabled", endpoints.PrivateIp != nil)
+		}
+		setPostureBool(row, "resource_public_access_default_enabled", detail.ClusterConfig.ResourcePublicAccessDefaultEnabled)
+		state := attributes["evidence"].(map[string]any)
+		state["authorized_source_cidrs"] = "unavailable"
+		if enabled := detail.ClusterConfig.ApiServerPublicAccessEnabled; enabled != nil && !*enabled {
+			state["authorized_source_cidrs"] = "not_applicable"
+		} else if access := detail.ClusterConfig.ApiServerPublicAccessConfig; enabled != nil && access != nil && access.AccessSourceIpsv4 != nil {
+			// VKE defines an explicitly empty IPv4 allowlist on an enabled endpoint as all IPv4 sources.
+			values := volcStringValues(access.AccessSourceIpsv4)
+			if len(values) == 0 {
+				values = []string{"0.0.0.0/0"}
+			}
+			if cidrs, ok := networkCIDRs(values...); ok && len(cidrs) == len(values) && !strings.Contains(strings.Join(cidrs, ","), ":") {
+				setPosture(row, "authorized_source_cidrs", cidrs)
+				state["authorized_source_cidrs"] = "collected"
+			}
+		}
 	}
 	if detail.PodsConfig != nil {
 		attributes["network_plugin"] = volc.StringValue(detail.PodsConfig.PodNetworkMode)
@@ -343,21 +368,39 @@ func (a *volcengineAdapter) volcengineVKEDetailRow(detail *vke.ItemForListCluste
 		}
 		setRelated(row, "service_cidrs", serviceCIDRs)
 	}
-	logging := false
-	audit := false
-	if detail.LoggingConfig != nil {
+	audit, auditKnown, logging, loggingKnown := false, true, false, true
+	if detail.LoggingConfig != nil && detail.LoggingConfig.LogSetups != nil {
 		for _, setup := range detail.LoggingConfig.LogSetups {
-			if setup != nil && volc.BoolValue(setup.Enabled) {
-				logging = true
-				if strings.Contains(strings.ToLower(volc.StringValue(setup.LogType)), "audit") {
-					audit = true
+			if setup == nil {
+				loggingKnown, auditKnown = false, false
+				continue
+			}
+			kind := volc.StringValue(setup.LogType)
+			enabled := volc.BoolValue(setup.Enabled)
+			logging = logging || enabled
+			loggingKnown = loggingKnown && setup.Enabled != nil
+			if kind == "" && (enabled || setup.Enabled == nil) {
+				auditKnown = false
+			}
+			if strings.EqualFold(kind, "Audit") {
+				auditKnown = auditKnown && setup.Enabled != nil
+				audit = audit || enabled
+				if enabled && volc.StringValue(setup.LogTopicId) != "" {
+					setRelated(row, "audit_log_topic_ids", []string{volc.StringValue(setup.LogTopicId)})
 				}
 			}
 		}
+		if logging || loggingKnown {
+			setPosture(row, "control_plane_logging_enabled", logging)
+		}
+		if audit || auditKnown {
+			setPosture(row, "audit_enabled", audit)
+		}
+		if volc.StringValue(detail.LoggingConfig.LogProjectId) != "" {
+			setRelated(row, "log_project_ids", []string{volc.StringValue(detail.LoggingConfig.LogProjectId)})
+		}
 	}
-	setPosture(row, "control_plane_logging_enabled", logging)
-	setPosture(row, "audit_enabled", audit)
-	setPosture(row, "deletion_protection", volc.BoolValue(detail.DeleteProtectionEnabled))
+	setPostureBool(row, "deletion_protection", detail.DeleteProtectionEnabled)
 	return row
 }
 

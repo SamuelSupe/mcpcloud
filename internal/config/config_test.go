@@ -144,22 +144,24 @@ func TestConfigRejectsRemovedFileCredentialSourceAndField(t *testing.T) {
 func TestConfigValidateProviderOptionMatrix(t *testing.T) {
 	allowed := map[model.Provider]map[string]string{
 		model.ProviderAWS:        {},
-		model.ProviderGCP:        {"asset_scope": "projects/example", "billing_table": "project.dataset.table", "billing_project": "project", "billing_location": "US"},
-		model.ProviderAzure:      {},
+		model.ProviderGCP:        {"asset_scope": "projects/example", "audit_folder_ids": "123,456", "billing_table": "project.dataset.table", "billing_project": "project", "billing_location": "US"},
+		model.ProviderAzure:      {"audit_management_group_ids": "allowed-parent"},
 		model.ProviderAlibaba:    {"resource_view": "view-1"},
 		model.ProviderHuawei:     {"billing_site": "china"},
 		model.ProviderTencent:    {"resource_view_id": "view-1", "billing_currency": "USD"},
 		model.ProviderVolcengine: {},
 	}
 	allOptions := map[string]string{
-		"asset_scope":      "projects/example",
-		"billing_table":    "project.dataset.table",
-		"billing_project":  "project",
-		"billing_location": "US",
-		"resource_view":    "view-1",
-		"billing_site":     "china",
-		"resource_view_id": "view-1",
-		"billing_currency": "USD",
+		"asset_scope":                "projects/example",
+		"audit_folder_ids":           "123,456",
+		"audit_management_group_ids": "allowed-parent",
+		"billing_table":              "project.dataset.table",
+		"billing_project":            "project",
+		"billing_location":           "US",
+		"resource_view":              "view-1",
+		"billing_site":               "china",
+		"resource_view_id":           "view-1",
+		"billing_currency":           "USD",
 	}
 
 	for _, provider := range model.Providers {

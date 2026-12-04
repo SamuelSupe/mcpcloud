@@ -36,9 +36,6 @@ type gcpInstanceDetailResponse struct {
 }
 
 func (a *gcpAdapter) getInstanceDetail(ctx context.Context, request provider.NativeRequest, spec instanceDetailSpec) (provider.Page, error) {
-	if err := validateInstanceDetailRequest(spec, request); err != nil {
-		return provider.Page{}, err
-	}
 	projectRaw, err := nativeIdentifier(request.Params, "project_id")
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "invalid_parameter", Operation: spec.operation, Message: err.Error()}
@@ -62,6 +59,9 @@ func (a *gcpAdapter) getInstanceDetail(ctx context.Context, request provider.Nat
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "invalid_parameter", Operation: spec.operation, Message: err.Error()}
 	}
+	if _, err := verifyDetailRegion(gcpRegionForLocation(zone), request.Region, a.profile.Regions, spec.operation); err != nil {
+		return provider.Page{}, err
+	}
 	client, err := a.httpClient(ctx)
 	if err != nil {
 		return provider.Page{}, attributeInstanceDetailError(err, spec.operation)
@@ -76,17 +76,18 @@ func (a *gcpAdapter) getInstanceDetail(ctx context.Context, request provider.Nat
 		return provider.Page{}, &provider.Error{Code: "gcp_api_error", Operation: spec.operation, Message: err.Error(), Retryable: true}
 	}
 	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(response.Body, 512))
-		code := "gcp_api_error"
-		if response.StatusCode == http.StatusNotFound {
-			code = "not_found"
-		}
-		return provider.Page{}, &provider.Error{Code: code, Operation: spec.operation, Message: fmt.Sprintf("HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(body))), Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
+	if response.StatusCode == http.StatusNotFound {
+		return provider.Page{Requests: 1}, &provider.Error{Code: "not_found", Operation: spec.operation, Message: "Compute Engine instance was not found"}
+	}
+	if err := providerHTTPStatus(response, spec.operation, "gcp_api_error"); err != nil {
+		return provider.Page{Requests: 1}, err
 	}
 	var detail gcpInstanceDetailResponse
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&detail); err != nil {
 		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: spec.operation, Message: err.Error()}
+	}
+	if detail.Name == "" || (detail.Name != instanceName && detail.ID != instanceName) || (detail.Zone != "" && lastName(detail.Zone) != zone) {
+		return provider.Page{Requests: 1}, &provider.Error{Code: "invalid_provider_response", Operation: spec.operation, Message: "Compute Engine returned an unexpected instance identity or zone"}
 	}
 	return provider.Page{Rows: []map[string]any{a.gcpInstanceDetailRow(detail, project, zone)}, Scanned: 1, Requests: 1}, nil
 }
@@ -96,10 +97,7 @@ func (a *gcpAdapter) gcpInstanceDetailRow(detail gcpInstanceDetailResponse, proj
 	if id == "" {
 		id = detail.Name
 	}
-	region := zone
-	if index := strings.LastIndex(zone, "-"); index > 0 {
-		region = zone[:index]
-	}
+	region := gcpRegionForLocation(zone)
 	row := newInstanceDetailRow(a.Provider(), a.name, id, detail.Name, "compute", "compute.googleapis.com/Instance", region, project)
 	row["zone"] = zone
 	row["state"] = strings.ToLower(detail.Status)

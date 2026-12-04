@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -42,7 +41,8 @@ func openCloudOperations(path string, logger *slog.Logger) (*cloudops.Operations
 	return cloudops.New(registry, engine.New(registry, cfg.Limits), cfg.Limits, logger), nil
 }
 
-func runReadCLI(ctx context.Context, command string, args []string, stdin io.Reader, stdout, stderr io.Writer, open func(string, *slog.Logger) (*cloudops.Operations, error)) error {
+func (call *readInvocation) execute(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer, open func(string, *slog.Logger) (*cloudops.Operations, error)) (any, error) {
+	command := call.command
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	configPath := flags.String("config", "", "configuration file path")
@@ -71,66 +71,70 @@ func runReadCLI(ctx context.Context, command string, args []string, stdin io.Rea
 		flags.StringVar(&params, "params", "", "operation parameters as a JSON object")
 		flags.StringVar(&paramsFile, "params-file", "", "JSON file path or - for standard input")
 	default:
-		return fmt.Errorf("unknown read command %q", command)
+		return nil, fmt.Errorf("unknown read command %q", command)
 	}
 
 	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return printCLIHelp(stdout, []string{command})
-		}
-		return err
+		return nil, err
 	}
 	specified := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { specified[f.Name] = true })
 	if specified["config"] && *configPath == "" {
-		return fmt.Errorf("--config path is empty")
+		return nil, fmt.Errorf("--config path is empty")
 	}
 
 	var dsl string
 	switch command {
 	case "query", "explain":
 		if specified["timeout"] && timeout <= 0 {
-			return fmt.Errorf("--timeout must be positive")
+			return nil, &engine.RequestError{Code: "invalid_timeout", Message: "--timeout must be positive"}
 		}
 		var err error
 		dsl, err = readDSL(flags.Args(), queryFile, specified["file"], stdin)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	default:
 		if flags.NArg() != 0 {
-			return fmt.Errorf("%s does not accept positional arguments", command)
+			return nil, fmt.Errorf("%s does not accept positional arguments", command)
 		}
 	}
 	if command == "native-read" {
 		if err := native.Validate(); err != nil {
-			return err
+			return nil, &engine.RequestError{Code: "invalid_arguments", Message: err.Error()}
+		}
+		call.scope.Profiles = []string{native.Profile}
+		call.scope.Operation = native.Operation
+		if native.Region != "" {
+			call.scope.Regions = []string{native.Region}
 		}
 		if specified["params"] && specified["params-file"] {
-			return fmt.Errorf("provide either --params or --params-file")
+			return nil, fmt.Errorf("provide either --params or --params-file")
 		}
 		if specified["params"] || specified["params-file"] {
 			if len(params) > maxNativeParamsBytes {
-				return fmt.Errorf("native parameters exceed %d bytes", maxNativeParamsBytes)
+				return nil, fmt.Errorf("native parameters exceed %d bytes", maxNativeParamsBytes)
 			}
 			data := []byte(params)
 			if specified["params-file"] {
 				var err error
 				data, err = readCLIFile(paramsFile, stdin, maxNativeParamsBytes)
 				if err != nil {
-					return err
+					return nil, err
 				}
 			}
 			if err := json.Unmarshal(data, &native.Params); err != nil || native.Params == nil {
-				return fmt.Errorf("native parameters must be a single JSON object")
+				return nil, &engine.RequestError{Code: "invalid_parameters", Message: "native parameters must be a single JSON object"}
 			}
 		}
 	}
 
+	call.phase = "config"
 	ops, err := open(*configPath, slog.New(slog.NewJSONHandler(stderr, nil)))
 	if err != nil {
-		return err
+		return nil, err
 	}
+	call.phase = "execution"
 	var result any
 	switch command {
 	case "profiles":
@@ -144,25 +148,16 @@ func runReadCLI(ctx context.Context, command string, args []string, stdin io.Rea
 		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		stopOnCancel := context.AfterFunc(ctx, stop)
 		if command == "query" {
-			result, err = ops.QueryAll(ctx, dsl, timeout)
+			query, scope, queryErr := ops.QueryAll(ctx, dsl, timeout)
+			call.scope.Scope = scope
+			result, err = query, queryErr
 		} else {
 			result, err = ops.NativeRead(ctx, native)
 		}
 		stopOnCancel()
 		stop()
 	}
-	if err != nil {
-		return err
-	}
-	encoder := json.NewEncoder(stdout)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(result); err != nil {
-		return fmt.Errorf("write JSON result: %w", err)
-	}
-	if query, ok := result.(model.QueryResult); ok && query.Status != "ok" {
-		return fmt.Errorf("query completed with status %s", query.Status)
-	}
-	return nil
+	return result, err
 }
 
 func readDSL(args []string, file string, fromFile bool, stdin io.Reader) (string, error) {

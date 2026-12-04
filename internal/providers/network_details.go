@@ -12,10 +12,13 @@ import (
 )
 
 var azureNetworkTypes = map[string]string{
-	"azure.network.security_groups.get":  "networkSecurityGroups",
-	"azure.network.load_balancers.get":   "loadBalancers",
-	"azure.network.virtual_networks.get": "virtualNetworks",
-	"azure.network.nat_gateways.get":     "natGateways",
+	"azure.network.security_groups.get":     "networkSecurityGroups",
+	"azure.network.load_balancers.get":      "loadBalancers",
+	"azure.network.virtual_networks.get":    "virtualNetworks",
+	"azure.network.nat_gateways.get":        "natGateways",
+	"azure.network.network_interfaces.get":  "networkInterfaces",
+	"azure.network.public_ip_addresses.get": "publicIPAddresses",
+	"azure.network.route_tables.get":        "routeTables",
 }
 var gcpNetworkTypes = map[string]string{
 	"gcp.compute.firewalls.get":               "global/firewalls",
@@ -25,7 +28,16 @@ var gcpNetworkTypes = map[string]string{
 	"gcp.compute.backend_services.get":        "backendServices",
 	"gcp.compute.global_backend_services.get": "global/backendServices",
 	"gcp.compute.forwarding_rules.get":        "forwardingRules",
+	"gcp.compute.global_forwarding_rules.get": "global/forwardingRules",
+	"gcp.compute.routes.get":                  "global/routes",
+	"gcp.compute.addresses.get":               "addresses",
+	"gcp.compute.global_addresses.get":        "global/addresses",
+	gcpEffectiveFirewallsOperation:            "global/networks",
+	gcpRegionalFirewallsOperation:             "firewallPolicies",
 }
+
+const gcpEffectiveFirewallsOperation = "gcp.compute.networks.get_effective_firewalls"
+const gcpRegionalFirewallsOperation = "gcp.compute.region_network_firewall_policies.get_effective_firewalls"
 
 func init() {
 	for op := range azureNetworkTypes {
@@ -36,7 +48,14 @@ func init() {
 		if !strings.HasPrefix(typ, "global/") {
 			keys = append(keys, "location")
 		}
-		deepDetailCatalog[model.ProviderGCP] = append(deepDetailCatalog[model.ProviderGCP], deepDetailSpec{operation: op, service: "compute", domain: "network", kind: "network", description: "Read fixed GCP network resource topology without secrets", parameters: detailParameters(keys...), required: keys})
+		description := "Read fixed GCP network resource topology without secrets"
+		if op == gcpEffectiveFirewallsOperation {
+			description = "Read effective VPC firewall and attached policy evidence for one GCP network"
+		}
+		if op == gcpRegionalFirewallsOperation {
+			description = "Read effective policies for one GCP VPC in one region"
+		}
+		deepDetailCatalog[model.ProviderGCP] = append(deepDetailCatalog[model.ProviderGCP], deepDetailSpec{operation: op, service: "compute", domain: "network", kind: "network", description: description, parameters: detailParameters(keys...), required: keys})
 	}
 }
 
@@ -45,7 +64,9 @@ func init() {
 var topologyFields = map[string]bool{}
 
 func init() {
-	topologyFields["networkInterfaces"] = true
+	for _, key := range strings.Fields("networkInterfaces ipConfigurations ipConfiguration privateIPAddressVersion publicIPAddressVersion publicIPAllocationMethod publicIPPrefix virtualMachine publicIPAddress routes nextHopType nextHopIpAddress disableBgpRoutePropagation destRange nextHopGateway nextHopInstance nextHopIp nextHopNetwork nextHopPeering nextHopVpnTunnel nextHopIlb routeType routeStatus address addressType users target") {
+		topologyFields[key] = true
+	}
 	for _, key := range strings.Fields("securityRules defaultSecurityRules priority direction access sourcePortRange destinationPortRange sourceAddressPrefix destinationAddressPrefix sourcePortRanges destinationPortRanges sourceAddressPrefixes destinationAddressPrefixes sourceApplicationSecurityGroups destinationApplicationSecurityGroups allowed denied sourceTags targetTags sourceServiceAccounts targetServiceAccounts disabled") {
 		topologyFields[key] = true
 	}
@@ -55,19 +76,23 @@ func init() {
 }
 
 func safeTopology(value any) any {
+	return selectNetworkFields(value, topologyFields)
+}
+
+func selectNetworkFields(value any, fields map[string]bool) any {
 	switch v := value.(type) {
 	case map[string]any:
 		out := map[string]any{}
 		for key, item := range v {
-			if topologyFields[key] {
-				out[key] = safeTopology(item)
+			if fields[key] {
+				out[key] = selectNetworkFields(item, fields)
 			}
 		}
 		return out
 	case []any:
 		out := make([]any, 0, len(v))
 		for _, item := range v {
-			out = append(out, safeTopology(item))
+			out = append(out, selectNetworkFields(item, fields))
 		}
 		return out
 	case string, bool, float64, nil:
@@ -76,6 +101,18 @@ func safeTopology(value any) any {
 		return nil
 	}
 }
+
+var gcpEffectiveFirewallFields = func() map[string]bool {
+	fields := map[string]bool{}
+	for _, field := range strings.Fields(`firewalls firewallPolicys id name shortName displayName selfLink parent type network region associations attachmentTarget
+		rules priority direction disabled action enabled enableLogging allowed denied IPProtocol ipProtocol ports sourceRanges destinationRanges sourceTags targetTags
+		sourceServiceAccounts targetServiceAccounts targetResources targetSecureTags state match layer4Configs srcIpRanges destIpRanges srcSecureTags
+		srcAddressGroups destAddressGroups srcFqdns destFqdns srcRegionCodes destRegionCodes srcThreatIntelligences destThreatIntelligences
+		srcNetworkType destNetworkType srcNetworkContext destNetworkContext srcNetworks securityProfileGroup tlsInspect`) {
+		fields[field] = true
+	}
+	return fields
+}()
 
 func networkDetailRow(cloud model.Provider, profile, scope, region, typ string, detail map[string]any) map[string]any {
 	id := stringValue(detail["id"])
@@ -87,6 +124,12 @@ func networkDetailRow(cloud model.Provider, profile, scope, region, typ string, 
 	row["kind"] = "network"
 	if strings.Contains(strings.ToLower(typ), "securitygroups") || strings.Contains(strings.ToLower(typ), "firewalls") {
 		row["kind"] = "security_group"
+	}
+	if strings.HasSuffix(typ, "networkInterfaces") {
+		row["kind"] = "network_interface"
+	}
+	if strings.HasSuffix(typ, "publicIPAddresses") || strings.HasSuffix(typ, "/addresses") {
+		row["kind"] = "public_ip"
 	}
 	if strings.Contains(strings.ToLower(typ), "subnetwork") {
 		row["kind"] = "subnet"
@@ -126,6 +169,7 @@ func (a *azureAdapter) readNetworkDetail(ctx context.Context, req provider.Nativ
 	if err != nil {
 		return provider.Page{}, err
 	}
+	resourceID := "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/Microsoft.Network/" + typ + "/" + name
 	endpoint := "https://management.azure.com/subscriptions/" + url.PathEscape(sub) + "/resourceGroups/" + url.PathEscape(rg) + "/providers/Microsoft.Network/" + typ + "/" + url.PathEscape(name) + "?api-version=2024-05-01"
 	detail := map[string]any{}
 	if err := azureDetailGET(ctx, endpoint, token, spec.operation, &detail); err != nil {
@@ -134,7 +178,14 @@ func (a *azureAdapter) readNetworkDetail(ctx context.Context, req provider.Nativ
 	if stringValue(detail["id"]) == "" {
 		return provider.Page{}, deepNotFound(spec.operation, spec.kind)
 	}
-	return oneDeepDetailPage(networkDetailRow(a.Provider(), a.name, sub, stringValue(detail["location"]), "Microsoft.Network/"+typ, detail)), nil
+	if !strings.EqualFold(stringValue(detail["id"]), resourceID) {
+		return provider.Page{Requests: 1}, invalidDatabaseResponse(spec.operation, "ARM returned network evidence outside the selected resource")
+	}
+	region, err := verifyDetailRegion(stringValue(detail["location"]), req.Region, a.profile.Regions, spec.operation)
+	if err != nil {
+		return provider.Page{Requests: 1}, err
+	}
+	return oneDeepDetailPage(networkDetailRow(a.Provider(), a.name, sub, region, "Microsoft.Network/"+typ, detail)), nil
 }
 
 func (a *gcpAdapter) readNetworkDetail(ctx context.Context, req provider.NativeRequest, spec deepDetailSpec) (provider.Page, error) {
@@ -171,6 +222,9 @@ func (a *gcpAdapter) readNetworkDetail(ctx context.Context, req provider.NativeR
 		if !cloudRegionPattern.MatchString(region) {
 			return provider.Page{}, deepParameterError(spec.operation, fmt.Errorf("invalid location"))
 		}
+		if _, err := verifyDetailRegion(region, req.Region, a.profile.Regions, spec.operation); err != nil {
+			return provider.Page{}, err
+		}
 		path = "regions/" + url.PathEscape(region) + "/" + typ
 	}
 	client, err := a.httpClient(ctx)
@@ -179,6 +233,20 @@ func (a *gcpAdapter) readNetworkDetail(ctx context.Context, req provider.NativeR
 	}
 	detail := map[string]any{}
 	endpoint := "https://compute.googleapis.com/compute/v1/projects/" + url.PathEscape(project) + "/" + path + "/" + url.PathEscape(name)
+	if spec.operation == gcpEffectiveFirewallsOperation || spec.operation == gcpRegionalFirewallsOperation {
+		base := "https://compute.googleapis.com/compute/v1/projects/" + url.PathEscape(project)
+		network := base + "/global/networks/" + url.PathEscape(name)
+		api := network + "/getEffectiveFirewalls"
+		if spec.operation == gcpRegionalFirewallsOperation {
+			api = base + "/regions/" + url.PathEscape(region) + "/firewallPolicies/getEffectiveFirewalls?" + url.Values{"network": {network}}.Encode()
+		}
+		if err := gcpJSONRequest(ctx, client, http.MethodGet, api, nil, spec.operation, &detail); err != nil {
+			return provider.Page{Requests: 1}, err
+		}
+		row := newDeepDetailRow(a.Provider(), a.name, network, name, "compute", "compute.googleapis.com/Network", "network", "network", region, project)
+		row["attributes"].(map[string]any)["effective_firewall"] = selectNetworkFields(detail, gcpEffectiveFirewallFields)
+		return oneDeepDetailPage(row), nil
+	}
 	if err := gcpJSONRequest(ctx, client, http.MethodGet, endpoint, nil, spec.operation, &detail); err != nil {
 		return provider.Page{}, err
 	}

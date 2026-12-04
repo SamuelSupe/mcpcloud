@@ -35,8 +35,17 @@ func init() {
 func (a *tencentAdapter) Provider() model.Provider { return model.ProviderTencent }
 func (a *tencentAdapter) Profile() string          { return a.name }
 func (a *tencentAdapter) Capabilities() []provider.Capability {
-	c := capabilities(model.ProviderTencent, tencentResourcesOperation, tencentMetricsOperation, tencentCostsOperation)
+	c := capabilities(model.ProviderTencent, tencentResourcesOperation, tencentMetricsOperation, tencentCostsOperation, a.profile)
 	for i := range c {
+		if c[i].Source == model.SourceIAM {
+			c[i].Operations = append(c[i].Operations, tencentCAMRolePoliciesOperation, tencentCAMPolicyOperation)
+		}
+		if c[i].Source == model.SourceStorageAccess && (len(a.profile.Scopes.Accounts) != 1 || !storageAccessAllowed(a.profile, "cos")) {
+			c[i].Status = "not_configured"
+		}
+		if c[i].Source == model.SourceNetworkRules && !groupRulesConfigured(a.profile, "vpc") {
+			c[i].Status = "not_configured"
+		}
 		if c[i].Source == model.SourceCosts && a.profile.Options["billing_source"] == "intl_partner_customer" {
 			c[i].Operations = []string{tencentPartnerCostsOperation}
 			c[i].Notes = "International partner customer billing statement; Business dimension, totalCost, daily; currency USD is configured, not returned by summary API"
@@ -70,9 +79,12 @@ func (a *tencentAdapter) Capabilities() []provider.Capability {
 }
 func (a *tencentAdapter) Operations() []provider.Operation {
 	operations := []provider.Operation{operation(tencentResourcesOperation, model.ProviderTencent, "cloudrc", "Search Tencent Cloud Resource Center", map[string]any{"view_id": map[string]any{"type": "string"}, "resource_type": map[string]any{"type": "string"}, "resource_id": map[string]any{"type": "string"}, "resource_alias": map[string]any{"type": "string"}, "region": map[string]any{"type": "string"}, "zone": map[string]any{"type": "string"}, "vpc_id": map[string]any{"type": "string"}, "subnet_id": map[string]any{"type": "string"}})}
+	operations = append(operations, regionalDiskOperations(a.Provider())...)
+	operations = append(operations, operation(provider.TencentSecurityGroupRulesOperation, model.ProviderTencent, "vpc", "Read all rules for one Tencent VPC security group. Returns one provider response", detailParameters("security_group_id")))
 	operations = append(operations, nativeProductOperations(model.ProviderTencent, "cloudrc")...)
 	operations = append(operations, instanceDetailOperations(model.ProviderTencent)...)
 	operations = append(operations, tencentNodesOperation())
+	operations = append(operations, tencentTKEEndpointOperation())
 	operations = append(operations, tencentRedisOperation())
 	operations = append(operations, tencentVPCOperations()...)
 	operations = append(operations, tencentVPCListOperations()...)
@@ -81,12 +93,29 @@ func (a *tencentAdapter) Operations() []provider.Operation {
 	operations = append(operations, tencentTargetOperations()...)
 	operations = append(operations, tencentNATRuleOperations()...)
 	operations = append(operations, tencentCOSConfigOperation(), tencentCOSListOp())
+	operations = append(operations, operation(provider.TencentBucketAccessOperation, model.ProviderTencent, "cos", "Verify COS bucket owner and region and read ACL and policy evidence", detailParameters("bucket")))
+	operations = append(operations, objectACLOperation(a.Provider()), cosFolderACLSpec())
+	operations = append(operations, regionalAuditOperation(a.Provider()), tencentAuditArchiveSpec(), tencentCLSAuditSpec(), tencentKafkaAuditSpec(), regionalDatabaseSecurityOperation(a.Provider()))
+	operations = append(operations, tencentCAMOperations()...)
 	return append(operations, deepDetailOperations(model.ProviderTencent)...)
 }
 func (a *tencentAdapter) Readiness(context.Context) model.ProfileStatus {
 	return readiness(a.name, model.ProviderTencent, a.profile, []string{"TENCENTCLOUD_SECRET_ID", "TENCENTCLOUD_SECRET_KEY"})
 }
 func (a *tencentAdapter) Query(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
+	if req.Source == model.SourceAuditPosture {
+		return a.queryAuditPosture(ctx, req)
+	}
+	if req.Source == model.SourceStorageAccess {
+		return a.scanCOSAccess(ctx, req)
+	}
+	if req.Source == model.SourceNetworkRules {
+		target, err := newGroupRuleTarget(a, a.profile, "vpc", provider.TencentSecurityGroupRulesOperation, req.Region, req.Accounts)
+		if err != nil {
+			return provider.Page{}, err
+		}
+		return target.query(ctx, req, a.openGroupRules)
+	}
 	if req.Source == model.SourceResources && a.profile.Options["resource_mode"] == "direct" {
 		return a.queryDirectResources(ctx, req)
 	}
@@ -113,6 +142,44 @@ func (a *tencentAdapter) Query(ctx context.Context, req provider.QueryRequest) (
 	return page, err
 }
 func (a *tencentAdapter) NativeRead(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {
+	if req.Operation == tencentCAMRolePoliciesOperation || req.Operation == tencentCAMPolicyOperation {
+		for _, op := range tencentCAMOperations() {
+			if req.Operation == op.Name {
+				return a.readCAMEvidence(ctx, req, op)
+			}
+		}
+	}
+	if req.Operation == provider.TencentFolderACLChainOperation {
+		return a.readCOSFolderACLChain(ctx, req)
+	}
+	if req.Operation == provider.TencentDiskPostureOperation || req.Operation == provider.TencentSnapshotPostureOperation {
+		return a.readRegionalDisk(ctx, req)
+	}
+	if req.Operation == provider.TencentDatabaseSecurityOperation {
+		return a.readDatabaseSecurity(ctx, req)
+	}
+	if req.Operation == tencentAuditOperation {
+		return a.readCloudAuditTrack(ctx, req)
+	}
+	if req.Operation == tencentCLSAuditOperation || req.Operation == tencentKafkaAuditOperation {
+		return a.readCloudAuditStream(ctx, req)
+	}
+	if req.Operation == tencentAuditArchiveOperation {
+		return a.readCloudAuditArchive(ctx, req)
+	}
+	if req.Operation == provider.TencentBucketAccessOperation {
+		return a.readCOSAccess(ctx, req)
+	}
+	if req.Operation == provider.TencentObjectACLOperation {
+		return a.readCOSObjectACL(ctx, req)
+	}
+	if req.Operation == provider.TencentSecurityGroupRulesOperation {
+		target, err := newGroupRuleTarget(a, a.profile, "vpc", provider.TencentSecurityGroupRulesOperation, req.Region, nil)
+		if err != nil {
+			return provider.Page{}, err
+		}
+		return target.native(ctx, req, false, a.openGroupRules)
+	}
 	if _, ok := tencentProductListSpecs[req.Operation]; ok {
 		return a.readProductList(ctx, req)
 	}
@@ -148,6 +215,9 @@ func (a *tencentAdapter) NativeRead(ctx context.Context, req provider.NativeRequ
 	}
 	if req.Operation == tencentNodesOperationName {
 		return a.readClusterNodes(ctx, req)
+	}
+	if req.Operation == provider.TencentTKEEndpointStatusOperation {
+		return a.readTKEEndpointPosture(ctx, req)
 	}
 	if detail, ok := instanceDetailFor(model.ProviderTencent, req.Operation); ok {
 		return a.describeCVMInstance(ctx, req, detail)

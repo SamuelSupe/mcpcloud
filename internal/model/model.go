@@ -27,13 +27,17 @@ var Providers = []Provider{
 type Source string
 
 const (
-	SourceResources Source = "resources"
-	SourceIAM       Source = "iam"
-	SourceMetrics   Source = "metrics"
-	SourceCosts     Source = "costs"
+	SourceResources       Source = "resources"
+	SourceIAM             Source = "iam"
+	SourceMetrics         Source = "metrics"
+	SourceCosts           Source = "costs"
+	SourceNetworkRules    Source = "network_rules"
+	SourceStorageAccess   Source = "storage_access"
+	SourceDatabasePosture Source = "database_posture"
+	SourceAuditPosture    Source = "audit_posture"
 )
 
-var Sources = []Source{SourceResources, SourceIAM, SourceMetrics, SourceCosts}
+var Sources = []Source{SourceResources, SourceIAM, SourceMetrics, SourceCosts, SourceNetworkRules, SourceStorageAccess, SourceDatabasePosture, SourceAuditPosture}
 
 var NativeFields = map[Provider][]string{
 	ProviderAWS:        {"resource_type", "arn", "cfn_resource_type", "instance_type", "namespace", "metric_name", "statistic", "metric", "granularity"},
@@ -126,20 +130,22 @@ func structToMap(s Scope) map[string]any {
 }
 
 type QueryError struct {
-	Provider  Provider `json:"provider,omitempty"`
-	Profile   string   `json:"profile,omitempty"`
-	Scope     string   `json:"scope,omitempty"`
-	Region    string   `json:"region,omitempty"`
-	Operation string   `json:"operation,omitempty"`
-	Code      string   `json:"code"`
-	Message   string   `json:"message"`
-	Retryable bool     `json:"retryable"`
+	Provider   Provider `json:"provider,omitempty"`
+	Profile    string   `json:"profile,omitempty"`
+	Scope      string   `json:"scope,omitempty"`
+	Region     string   `json:"region,omitempty"`
+	Operation  string   `json:"operation,omitempty"`
+	ResourceID string   `json:"resource_id,omitempty"`
+	Code       string   `json:"code"`
+	Message    string   `json:"message"`
+	Retryable  bool     `json:"retryable"`
 }
 
 type Coverage struct {
-	Planned   int `json:"planned"`
-	Succeeded int `json:"succeeded"`
-	Failed    int `json:"failed"`
+	Planned    int `json:"planned"`
+	Succeeded  int `json:"succeeded"`
+	Failed     int `json:"failed"`
+	Incomplete int `json:"incomplete,omitempty"`
 }
 
 type QueryStats struct {

@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"mcpcloud/internal/numeric"
 )
 
 type tokenKind int
@@ -245,7 +247,7 @@ func lexExpression(input string) ([]token, error) {
 				i++
 			}
 			raw := input[start:i]
-			value, err := strconv.ParseFloat(raw, 64)
+			value, err := numeric.Canonical(raw)
 			if err != nil {
 				return nil, err
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"mcpcloud/internal/config"
@@ -36,6 +37,56 @@ func (a *scopedAdapter) TargetRegions(source model.Source, requested []string) (
 		if err := a.validateRegion(region); err != nil {
 			return nil, err
 		}
+	}
+	if source == model.SourceNetworkRules && a.Provider() == model.ProviderAzure {
+		return []string{""}, nil
+	}
+	if source == model.SourceAuditPosture {
+		if a.Provider() == model.ProviderAzure || a.Provider() == model.ProviderGCP {
+			return []string{""}, nil
+		}
+		regions := exactRegions(requested)
+		if len(regions) == 0 && len(requested) == 0 {
+			regions = exactRegions(a.profile.Regions)
+		}
+		if len(regions) == 0 {
+			return nil, &Error{Code: "capability_unavailable", Message: "audit posture requires an exact region for this provider"}
+		}
+		return regions, nil
+	}
+	if source == model.SourceDatabasePosture {
+		if a.Provider() != model.ProviderAWS && a.Provider() != model.ProviderHuawei {
+			return []string{""}, nil
+		}
+		regions := exactRegions(requested)
+		if len(regions) == 0 {
+			regions = exactRegions(a.profile.Regions)
+		}
+		if len(regions) == 0 {
+			return nil, &Error{Code: "capability_unavailable", Message: "database posture requires exact regions in the query or profile"}
+		}
+		return regions, nil
+	}
+	if source == model.SourceStorageAccess {
+		switch a.Provider() {
+		case model.ProviderAWS, model.ProviderTencent:
+			regions := exactRegions(requested)
+			if len(regions) == 0 {
+				regions = exactRegions(a.profile.Regions)
+			}
+			if len(regions) == 0 {
+				return nil, &Error{Code: "capability_unavailable", Message: fmt.Sprintf("%s storage access requires exact regions in the query or profile", a.Provider())}
+			}
+			return regions, nil
+		default:
+			return []string{""}, nil
+		}
+	}
+	if source == model.SourceNetworkRules && a.Provider() == model.ProviderGCP {
+		if len(requested) > 0 && !contains(requested, "global") && !contains(requested, "*") {
+			return nil, &Error{Code: "invalid_scope", Message: "GCP VPC firewall rules are global; omit region or select global"}
+		}
+		return []string{""}, nil
 	}
 	if source == model.SourceCosts || ((a.Provider() == model.ProviderAWS || a.Provider() == model.ProviderAzure || a.Provider() == model.ProviderGCP) && source == model.SourceIAM) || (a.Provider() == model.ProviderGCP && source == model.SourceMetrics) {
 		return []string{""}, nil
@@ -74,16 +125,7 @@ func (a *scopedAdapter) ConfiguredScopesFor(source model.Source) []string {
 	var values []string
 	switch a.Provider() {
 	case model.ProviderGCP:
-		if source == model.SourceMetrics {
-			if scope := a.profile.Options["asset_scope"]; strings.HasPrefix(scope, "projects/") {
-				values = append(values, scope)
-			}
-			for _, project := range a.profile.Scopes.Projects {
-				values = append(values, "projects/"+project)
-			}
-			break
-		}
-		if source == model.SourceCosts {
+		if source == model.SourceMetrics || source == model.SourceCosts || source == model.SourceNetworkRules || source == model.SourceStorageAccess || source == model.SourceDatabasePosture {
 			if scope := a.profile.Options["asset_scope"]; strings.HasPrefix(scope, "projects/") {
 				values = append(values, scope)
 			}
@@ -104,9 +146,9 @@ func (a *scopedAdapter) ConfiguredScopesFor(source model.Source) []string {
 	case model.ProviderAzure:
 		values = append(values, a.profile.Scopes.Subscriptions...)
 	case model.ProviderHuawei:
-		if source == model.SourceCosts {
+		if source == model.SourceCosts || source == model.SourceStorageAccess {
 			values = append(values, a.profile.Scopes.Accounts...)
-		} else if source == model.SourceMetrics {
+		} else if source == model.SourceMetrics || source == model.SourceNetworkRules || source == model.SourceDatabasePosture || source == model.SourceAuditPosture {
 			values = append(values, a.profile.Scopes.Projects...)
 		} else {
 			values = append(values, a.profile.Scopes.Projects...)
@@ -129,7 +171,13 @@ func (a *scopedAdapter) Query(ctx context.Context, request QueryRequest) (Page, 
 		return Page{}, err
 	}
 	page, err := a.Adapter.Query(ctx, request)
+	page.Scanned = max(page.Scanned, len(page.Rows))
 	page.Rows = a.filterRows(page.Rows, request.Source, scopeIDs)
+	if request.Source == model.SourceStorageAccess {
+		for _, row := range page.Rows {
+			annotateStorageSharing(row)
+		}
+	}
 	return page, err
 }
 
@@ -143,8 +191,35 @@ func (a *scopedAdapter) NativeRead(ctx context.Context, request NativeRequest) (
 		}
 	}
 	page, err := a.Adapter.NativeRead(ctx, request)
-	page.Rows = a.filterRows(page.Rows, model.SourceResources, a.ConfiguredScopesFor(model.SourceResources))
+	source := model.SourceResources
+	if request.Operation == HuaweiBucketAccessOperation || request.Operation == HuaweiObjectACLOperation {
+		source = model.SourceStorageAccess
+	}
+	scopeIDs := a.ConfiguredScopesFor(source)
+	if (a.Provider() == model.ProviderGCP && request.Operation == GCPPredefinedRoleOperation) ||
+		(a.Provider() == model.ProviderAzure && request.Operation == AzureProviderOperationsCatalog) {
+		// These operations return provider-owned catalog entries with no tenant resource scope.
+		scopeIDs = nil
+	}
+	page.Rows = a.filterRows(page.Rows, source, scopeIDs)
+	for _, row := range page.Rows {
+		annotateStorageSharing(row)
+	}
 	return page, err
+}
+
+func (a *scopedAdapter) ReadDatabaseBackupPage(ctx context.Context, req DatabaseBackupRequest) (DatabaseBackupPage, error) {
+	reader, ok := a.Adapter.(DatabaseBackupReader)
+	if !ok {
+		return DatabaseBackupPage{}, &Error{Code: "capability_unavailable", Message: "database backup history is unavailable for this provider"}
+	}
+	if err := a.validateRegion(req.Region); err != nil {
+		return DatabaseBackupPage{}, err
+	}
+	if _, err := a.scopeIDs(model.SourceDatabasePosture, []string{req.Scope}); err != nil {
+		return DatabaseBackupPage{}, err
+	}
+	return reader.ReadDatabaseBackupPage(ctx, req)
 }
 
 func (a *scopedAdapter) validateRegion(region string) error {
@@ -190,6 +265,7 @@ func (a *scopedAdapter) filterRows(rows []map[string]any, source model.Source, s
 		}
 		filtered = append(filtered, row)
 	}
+	clear(rows[len(filtered):])
 	return filtered
 }
 
@@ -199,6 +275,9 @@ func (a *scopedAdapter) serviceAllowed(row map[string]any) bool {
 	}
 	domain, _ := row["domain"].(string)
 	service, _ := row["service"].(string)
+	if a.Provider() == model.ProviderAzure && domain == "storage" && service == "storage" && contains(a.profile.Services, "microsoft.storage") {
+		return true
+	}
 	return contains(a.profile.Services, domain) || contains(a.profile.Services, service)
 }
 
@@ -232,24 +311,30 @@ func (a *scopedAdapter) rowScopeAllowed(row map[string]any, source model.Source,
 		return false
 	}
 	for _, candidate := range allowed {
-		for _, key := range a.scopeKeys(source, candidate) {
-			switch value := scope[key].(type) {
-			case string:
-				if value != "" && (candidate == value || trimScopePrefix(candidate) == trimScopePrefix(value)) {
+		key := a.scopeKey(source, candidate)
+		if key == "" {
+			continue
+		}
+		id := trimScopePrefix(candidate)
+		matches := func(value string) bool {
+			if a.Provider() == model.ProviderGCP {
+				return value != "" && (value == candidate || value == id)
+			}
+			return value != "" && trimScopePrefix(value) == id
+		}
+		switch value := scope[key].(type) {
+		case string:
+			if matches(value) {
+				return true
+			}
+		case []string:
+			if slices.ContainsFunc(value, matches) {
+				return true
+			}
+		case []any:
+			for _, item := range value {
+				if text, ok := item.(string); ok && matches(text) {
 					return true
-				}
-			case []string:
-				for _, text := range value {
-					if text != "" && (candidate == text || trimScopePrefix(candidate) == trimScopePrefix(text)) {
-						return true
-					}
-				}
-			case []any:
-				for _, item := range value {
-					text, _ := item.(string)
-					if text != "" && (candidate == text || trimScopePrefix(candidate) == trimScopePrefix(text)) {
-						return true
-					}
 				}
 			}
 		}
@@ -257,37 +342,32 @@ func (a *scopedAdapter) rowScopeAllowed(row map[string]any, source model.Source,
 	return false
 }
 
-func (a *scopedAdapter) scopeKeys(source model.Source, candidate string) []string {
+func (a *scopedAdapter) scopeKey(source model.Source, candidate string) string {
 	switch a.Provider() {
 	case model.ProviderGCP:
-		candidateID := trimScopePrefix(candidate)
-		organization := strings.HasPrefix(candidate, "organizations/") || contains(a.profile.Scopes.Organizations, candidate) || contains(a.profile.Scopes.Organizations, candidateID)
-		project := strings.HasPrefix(candidate, "projects/") || contains(a.profile.Scopes.Projects, candidate) || contains(a.profile.Scopes.Projects, candidateID)
-		folder := strings.HasPrefix(candidate, "folders/")
-		if configured := a.profile.Options["asset_scope"]; configured != "" && (configured == candidate || trimScopePrefix(configured) == candidateID) {
-			organization = organization || strings.HasPrefix(configured, "organizations/")
-			project = project || strings.HasPrefix(configured, "projects/")
-			folder = folder || strings.HasPrefix(configured, "folders/")
+		kind, _, qualified := strings.Cut(candidate, "/")
+		if !qualified {
+			return "project_id"
 		}
-		switch {
-		case organization && !project:
-			return []string{"organization_id"}
-		case project && !organization:
-			return []string{"project_id"}
-		case folder && !organization && !project:
-			return []string{"folder_ids"}
+		switch kind {
+		case "organizations":
+			return "organization_id"
+		case "projects":
+			return "project_id"
+		case "folders":
+			return "folder_ids"
 		default:
-			return []string{"organization_id", "project_id", "folder_ids"}
+			return ""
 		}
 	case model.ProviderAzure:
-		return []string{"subscription_id"}
+		return "subscription_id"
 	case model.ProviderHuawei:
-		if source == model.SourceCosts || len(a.profile.Scopes.Projects) == 0 {
-			return []string{"account_id"}
+		if source == model.SourceCosts || source == model.SourceStorageAccess || len(a.profile.Scopes.Projects) == 0 {
+			return "account_id"
 		}
-		return []string{"project_id"}
+		return "project_id"
 	default:
-		return []string{"account_id"}
+		return "account_id"
 	}
 }
 

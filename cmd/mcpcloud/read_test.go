@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -109,16 +110,66 @@ func TestReadCLIConfigSelection(t *testing.T) {
 }
 
 func TestReadCLINativeReadValidatesBeforeConsumingStdin(t *testing.T) {
-	unexpectedRead := errors.New("read attempted")
-	var stdout bytes.Buffer
+	unexpectedRead := &os.PathError{Op: "read", Path: "stdin", Err: errors.New("read attempted")}
 	for _, args := range [][]string{
 		{"--params-file", "-"},
 		{"--profile", "profile", "--operation", "operation", "--page-size", "-1", "--params-file", "-"},
 	} {
-		err := runReadCLI(context.Background(), "native-read", args, iotest.ErrReader(unexpectedRead), &stdout, &stdout, openCloudOperations)
-		if err == nil || errors.Is(err, unexpectedRead) || stdout.Len() != 0 {
+		var stdout, stderr bytes.Buffer
+		err := runReadCLI(context.Background(), "native-read", args, iotest.ErrReader(unexpectedRead), &stdout, &stderr, openCloudOperations)
+		var result readFailureReply
+		if decodeErr := json.Unmarshal(stdout.Bytes(), &result); err == nil || decodeErr != nil ||
+			result.RequestID == "" || result.SchemaVersion != 1 || result.Status != "failed" ||
+			result.Error == nil || result.Error.Code != "invalid_arguments" || result.Error.Retryable {
 			t.Fatalf("args %v: output=%q, error=%v", args, stdout.String(), err)
 		}
+	}
+}
+
+func TestReadCLIFatalErrorsHaveStructuredOutput(t *testing.T) {
+	dir := t.TempDir()
+	invalidConfig := filepath.Join(dir, "invalid.yaml")
+	emptyConfig := filepath.Join(dir, "empty.yaml")
+	const secret = "test-private-payload-123456"
+	if err := os.WriteFile(invalidConfig, []byte("limits:\n  max_scanned_items: "+secret+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(emptyConfig, []byte("profiles: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, tc := range []struct {
+		command string
+		args    []string
+		code    string
+		profile string
+	}{
+		{"query", []string{"--timeout", secret, "resources"}, "invalid_arguments", ""},
+		{"query", []string{"--config", invalidConfig, "resources"}, "invalid_config", ""},
+		{"query", []string{"--config", invalidConfig, "--file", filepath.Join(dir, "missing.dsl")}, "input_unreadable", ""},
+		{"query", []string{"--config", emptyConfig, secret}, "invalid_query", ""},
+		{"query", []string{"--config", emptyConfig, `resources | scope profile in ("inventory")`}, "no_executable_targets", "inventory"},
+		{"native-read", []string{"--profile", "inventory", "--operation", "aws.test.list", "--config", filepath.Join(dir, "missing.yaml")}, "config_not_found", "inventory"},
+		{"native-read", []string{"--profile", "inventory", "--operation", "aws.test.list", "--params", secret}, "invalid_parameters", "inventory"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := runReadCLI(context.Background(), tc.command, tc.args, nil, &stdout, &stderr, openCloudOperations)
+			var result readFailureReply
+			if decodeErr := json.Unmarshal(stdout.Bytes(), &result); err == nil || decodeErr != nil ||
+				result.RequestID == "" || seen[result.RequestID] || result.SchemaVersion != 1 ||
+				result.Status != "failed" || result.Command != tc.command || result.Error == nil ||
+				result.Error.Code != tc.code || result.Error.Retryable {
+				t.Fatalf("unexpected %s response: output=%q, error=%v", tc.code, stdout.String(), err)
+			}
+			seen[result.RequestID] = true
+			if tc.profile != "" && !reflect.DeepEqual(result.Scope.Profiles, []string{tc.profile}) {
+				t.Fatalf("unexpected scope: %+v", result.Scope)
+			}
+			if strings.Contains(stdout.String()+stderr.String()+err.Error(), secret) {
+				t.Fatal("raw input was exposed in diagnostics")
+			}
+		})
 	}
 }
 
@@ -143,7 +194,7 @@ func TestReadCLIQueryAcrossProvidersReturnsAllRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query failed: %v\n%s", err, stderr)
 	}
-	var result model.QueryResult
+	var result readQueryReply
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +204,9 @@ func TestReadCLIQueryAcrossProvidersReturnsAllRows(t *testing.T) {
 	}
 	if !reflect.DeepEqual(ids, []any{"a", "b", "c", "d"}) || result.Status != "ok" ||
 		result.Coverage.Succeeded != 2 || result.Stats.Returned != 4 || result.Stats.Requests != 3 ||
-		result.Stats.Truncated || result.NextCursor != "" {
+		result.Stats.Truncated || result.NextCursor != "" || result.SchemaVersion != 1 ||
+		result.Command != "query" || result.RequestID != result.QueryID || result.Error != nil ||
+		!reflect.DeepEqual(result.Scope.Profiles, []string{"first", "second"}) {
 		t.Fatalf("unexpected full result: %s", stdout)
 	}
 	if !strings.Contains(stderr, "cloud provider call") {
@@ -193,7 +246,7 @@ func TestReadCLIQueryRejectsPaginationCycles(t *testing.T) {
 			if err == nil {
 				t.Fatalf("looping provider returned a successful exit: %s", stdout)
 			}
-			var result model.QueryResult
+			var result readQueryReply
 			if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 				t.Fatal(err)
 			}
@@ -217,7 +270,7 @@ func TestReadCLIQueryPrintsPartialAndTimedOutResults(t *testing.T) {
 	}
 	bad := readAdapter{profile: "bad", cloud: model.ProviderGCP}
 	bad.query = func(context.Context, provider.QueryRequest) (provider.Page, error) {
-		return provider.Page{}, &provider.Error{Code: "permission_denied", Message: "inventory permission denied"}
+		return provider.Page{}, fmt.Errorf("inventory lookup: %w", &provider.Error{Code: "permission_denied", Message: "inventory permission denied"})
 	}
 	slow := readAdapter{profile: "slow", cloud: model.ProviderGCP}
 	slow.query = func(ctx context.Context, _ provider.QueryRequest) (provider.Page, error) {
@@ -241,12 +294,15 @@ func TestReadCLIQueryPrintsPartialAndTimedOutResults(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.status) {
 				t.Fatalf("error = %v, want %s", err, tc.status)
 			}
-			var result model.QueryResult
+			var result readQueryReply
 			if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 				t.Fatal(err)
 			}
 			if result.Status != tc.status || len(result.Rows) != tc.rows ||
-				result.Coverage.Failed != 1 || len(result.Errors) != 1 || result.Errors[0].Code != tc.code {
+				result.Coverage.Failed != 1 || len(result.Errors) != 1 || result.Errors[0].Code != tc.code ||
+				result.SchemaVersion != 1 || result.RequestID == "" || result.RequestID != result.QueryID ||
+				result.Error == nil || result.Error.Code != "query_"+tc.status ||
+				result.Error.Retryable != (tc.code == "timeout") || result.Errors[0].Profile == "" {
 				t.Fatalf("unexpected result: %s", stdout)
 			}
 		})
@@ -281,9 +337,12 @@ func TestReadCLINativeReadAcceptsContinuationFromPreviousInvocation(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	var first cloudops.NativeOutput
+	var first readNativeReply
 	if err := json.Unmarshal([]byte(stdout), &first); err != nil || len(first.Rows) != 1 ||
-		first.Rows[0]["id"] != "first" || first.NextCursor == "" || first.RequestID == "" {
+		first.Rows[0]["id"] != "first" || first.NextCursor == "" || first.RequestID == "" ||
+		first.SchemaVersion != 1 || first.Command != "native-read" || first.Status != "ok" ||
+		first.Error != nil || first.Scope.Operation != operation ||
+		!reflect.DeepEqual(first.Scope.Providers, []model.Provider{model.ProviderAWS}) {
 		t.Fatalf("unexpected first native result: %s, error: %v", stdout, err)
 	}
 
@@ -298,7 +357,70 @@ func TestReadCLINativeReadAcceptsContinuationFromPreviousInvocation(t *testing.T
 	}
 
 	stdout, _, err = runCLI("native-read", params, append(args, "--operation", "aws.test.other")...)
-	if err == nil || !strings.Contains(err.Error(), "not registered") || stdout != "" || requests != 2 {
-		t.Fatalf("unregistered operation reached provider or wrote stdout: requests=%d, output=%q, error=%v", requests, stdout, err)
+	var failure readFailureReply
+	if decodeErr := json.Unmarshal([]byte(stdout), &failure); err == nil || decodeErr != nil ||
+		failure.Error == nil || failure.Error.Code != "operation_not_registered" || failure.Error.Retryable ||
+		failure.Status != "failed" || failure.RequestID == "" || requests != 2 {
+		t.Fatalf("unexpected rejected operation: requests=%d, output=%q, error=%v", requests, stdout, err)
+	}
+}
+
+func TestReadCLINativeProviderErrorCorrelatesWithAudit(t *testing.T) {
+	const operation = "aws.test.list"
+	const secret = "password=one-off-private-value"
+	adapter := readAdapter{
+		profile: "inventory", cloud: model.ProviderAWS,
+		operations: []provider.Operation{{Name: operation, Provider: model.ProviderAWS}},
+		native: func(provider.NativeRequest) (provider.Page, error) {
+			return provider.Page{}, &provider.Error{Code: "rate_limited", Message: secret, Retryable: true}
+		},
+	}
+	runCLI := readCLIWithAdapters(t, adapter)
+	stdout, stderr, err := runCLI("native-read", "", "--config", "supplied.yaml", "--profile", adapter.profile,
+		"--region", "us-west-2", "--operation", operation)
+	var result readFailureReply
+	if decodeErr := json.Unmarshal([]byte(stdout), &result); err == nil || decodeErr != nil ||
+		result.RequestID == "" || result.SchemaVersion != 1 || result.Status != "failed" ||
+		result.Error == nil || result.Error.Code != "rate_limited" || !result.Error.Retryable {
+		t.Fatalf("unexpected provider failure: %s, error=%v", stdout, err)
+	}
+	if result.Scope.Operation != operation || !reflect.DeepEqual(result.Scope.Profiles, []string{adapter.profile}) ||
+		!reflect.DeepEqual(result.Scope.Providers, []model.Provider{model.ProviderAWS}) ||
+		!reflect.DeepEqual(result.Scope.Regions, []string{"us-west-2"}) {
+		t.Fatalf("unexpected provider failure scope: %+v", result.Scope)
+	}
+	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("expected provider audit and request summary: %s", stderr)
+	}
+	var audit engine.AuditEvent
+	if err := json.Unmarshal([]byte(lines[0]), &audit); err != nil || audit.CorrelationID != result.RequestID {
+		t.Fatalf("provider audit does not match the failure response: %+v, error=%v", audit, err)
+	}
+	if strings.Contains(stdout+stderr+err.Error(), secret) {
+		t.Fatal("provider secret was exposed in diagnostics")
+	}
+}
+
+func TestReadCLIUnencodableEvidenceReturnsCorrelatedFailure(t *testing.T) {
+	page := provider.Page{Rows: []map[string]any{{"attributes": map[string]any{"value": math.Inf(1)}}}}
+	a := readAdapter{profile: "test", cloud: model.ProviderAWS, operations: []provider.Operation{{Name: "test.read"}},
+		query:  func(context.Context, provider.QueryRequest) (provider.Page, error) { return page, nil },
+		native: func(provider.NativeRequest) (provider.Page, error) { return page, nil },
+	}
+	run := readCLIWithAdapters(t, a)
+	for _, tc := range []struct {
+		command string
+		args    []string
+	}{
+		{"query", []string{"resources"}},
+		{"query", []string{"resources | summarize sum(attributes.value)"}},
+		{"native-read", []string{"--profile", "test", "--operation", "test.read"}},
+	} {
+		out, audit, err := run(tc.command, "", append([]string{"--config", "supplied.yaml"}, tc.args...)...)
+		var r readFailureReply
+		if err == nil || json.Unmarshal([]byte(out), &r) != nil || r.Error == nil || r.Error.Code != "invalid_provider_response" || r.Status != "failed" || r.SchemaVersion != 1 || r.RequestID == "" || !strings.Contains(audit, r.RequestID) {
+			t.Fatalf("%s %v: out=%s audit=%s err=%v", tc.command, tc.args, out, audit, err)
+		}
 	}
 }

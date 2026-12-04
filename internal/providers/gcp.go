@@ -44,6 +44,11 @@ func init() {
 		if configured := p.Options["asset_scope"]; configured != "" && !gcpScopePattern.MatchString(configured) {
 			return nil, fmt.Errorf("options.asset_scope is invalid")
 		}
+		for _, folder := range gcpAuditFolderIDs(p.Options["audit_folder_ids"]) {
+			if !gcpAuditNumericID(folder) {
+				return nil, fmt.Errorf("options.audit_folder_ids requires comma-separated numeric folder IDs")
+			}
+		}
 		if p.Options["asset_scope"] == "" && len(p.Scopes.Organizations) == 0 && len(p.Scopes.Projects) == 0 {
 			return nil, fmt.Errorf("an asset_scope, organization, or project is required")
 		}
@@ -65,20 +70,30 @@ func init() {
 func (a *gcpAdapter) Provider() model.Provider { return model.ProviderGCP }
 func (a *gcpAdapter) Profile() string          { return a.name }
 func (a *gcpAdapter) Capabilities() []provider.Capability {
-	c := capabilities(model.ProviderGCP, gcpResourcesOperation, gcpMetricsOperation, gcpCostsOperation)
+	c := capabilities(model.ProviderGCP, gcpResourcesOperation, gcpMetricsOperation, gcpCostsOperation, a.profile)
 	for i := range c {
 		if c[i].Source == model.SourceIAM {
-			c[i].Operations = append([]string{gcpIAMOperation}, nativeProductOperationNames(model.ProviderGCP, model.SourceIAM)...)
+			c[i].Operations = append([]string{gcpIAMOperation, gcpCustomRoleOperation, provider.GCPPredefinedRoleOperation, gcpProjectPermissionOperation, gcpResourcePermissionOperation, gcpPermissionCatalogOperation}, nativeProductOperationNames(model.ProviderGCP, model.SourceIAM)...)
 			c[i].Status = "available"
 		}
-		if c[i].Source == model.SourceMetrics && !a.hasMonitoringProject() {
+		if c[i].Source == model.SourceMetrics && !a.hasProjectScope() {
 			c[i].Status = "not_configured"
 			c[i].Notes = "requires a project in scopes.projects or a project-level options.asset_scope"
+		}
+		if c[i].Source == model.SourceNetworkRules && (!a.hasProjectScope() || !a.allowsNetworkRules()) {
+			c[i].Status = "not_configured"
+		}
+		if c[i].Source == model.SourceStorageAccess && (!a.hasProjectScope() || !storageAccessAllowed(a.profile, "storage")) {
+			c[i].Status = "not_configured"
+			c[i].Notes = "requires an explicit project and a profile that allows storage"
+		}
+		if c[i].Source == model.SourceDatabasePosture && (!a.hasProjectScope() || !databasePostureAllowed(a.profile, "sqladmin")) {
+			c[i].Status = "not_configured"
 		}
 		if c[i].Source == model.SourceCosts && a.profile.Options["billing_table"] == "" {
 			c[i].Status = "not_configured"
 			c[i].Notes = "requires options.billing_table pointing to a preconfigured standard Billing Export table"
-		} else if c[i].Source == model.SourceCosts && !a.hasMonitoringProject() {
+		} else if c[i].Source == model.SourceCosts && !a.hasProjectScope() {
 			c[i].Status = "not_configured"
 			c[i].Notes = "requires scopes.projects or a project-level options.asset_scope to filter Billing Export rows"
 		}
@@ -92,6 +107,12 @@ func (a *gcpAdapter) Operations() []provider.Operation {
 	}
 	operations = append(operations, nativeProductOperations(model.ProviderGCP, "cloudasset")...)
 	operations = append(operations, instanceDetailOperations(model.ProviderGCP)...)
+	operations = append(operations, gcpProjectAuditOperation(), gcpParentAuditOperation(), a.gcpEffectiveProjectAuditOperation(), gcpSQLBackupPlansSpec())
+	operations = append(operations, gcpCustomRoleEvidenceOperation(), gcpPredefinedRoleEvidenceOperation(), gcpProjectPermissionSpec(), gcpResourcePermissionSpec(), gcpPermissionCatalogSpec())
+	operations = append(operations, gcpConnectivityEvidenceSpec())
+	operations = append(operations, gcpVaultOperations()...)
+	operations = append(operations, objectACLOperation(model.ProviderGCP))
+	operations = append(operations, diskPostureOperations(a.Provider())...)
 	return append(operations, deepDetailOperations(model.ProviderGCP)...)
 }
 func (a *gcpAdapter) Readiness(context.Context) model.ProfileStatus {
@@ -99,6 +120,9 @@ func (a *gcpAdapter) Readiness(context.Context) model.ProfileStatus {
 }
 
 func (a *gcpAdapter) Query(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
+	if req.Source == model.SourceAuditPosture {
+		return a.queryAuditPosture(ctx, req)
+	}
 	if req.Region != "" && req.Region != "*" && !cloudRegionPattern.MatchString(req.Region) {
 		return provider.Page{}, &provider.Error{Code: "invalid_scope", Operation: gcpResourcesOperation, Message: "GCP region is not a valid region identifier"}
 	}
@@ -117,10 +141,22 @@ func (a *gcpAdapter) Query(ctx context.Context, req provider.QueryRequest) (prov
 		return provider.Page{}, err
 	}
 	switch req.Source {
+	case model.SourceDatabasePosture:
+		return a.listCloudSQLPosture(ctx, scope, req)
 	case model.SourceResources:
 		return a.searchResources(ctx, scope, req.Region, req.PageToken, req.Limit)
 	case model.SourceIAM:
 		return a.searchIAM(ctx, scope, req.PageToken, req.Limit)
+	case model.SourceNetworkRules:
+		if !strings.HasPrefix(scope, "projects/") {
+			return provider.Page{}, &provider.Error{Code: "capability_unavailable", Operation: provider.GCPFirewallRulesOperation, Message: "GCP network rules require an explicit configured project"}
+		}
+		return a.listFirewallRules(ctx, scope, req.PageToken, req.Limit)
+	case model.SourceStorageAccess:
+		if !strings.HasPrefix(scope, "projects/") {
+			return provider.Page{}, &provider.Error{Code: "capability_unavailable", Operation: provider.GCPStorageAccessOperation, Message: "GCP storage access requires an explicit configured project"}
+		}
+		return a.listGCPStorageAccess(ctx, scope, req)
 	case model.SourceMetrics:
 		if !strings.HasPrefix(scope, "projects/") {
 			return provider.Page{}, &provider.Error{Code: "capability_unavailable", Operation: gcpMetricsOperation, Message: "GCP Monitoring requires a project scope"}
@@ -137,11 +173,47 @@ func (a *gcpAdapter) Query(ctx context.Context, req provider.QueryRequest) (prov
 }
 
 func (a *gcpAdapter) NativeRead(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {
+	if req.Operation == gcpConnectivityEvidenceOperation {
+		return a.readConnectivityEvidence(ctx, req)
+	}
+	if req.Operation == provider.GCPObjectACLOperation {
+		return a.readObjectACL(ctx, req)
+	}
+	if req.Operation == provider.GCPDiskPostureOperation || req.Operation == provider.GCPSnapshotPostureOperation {
+		for _, op := range diskPostureOperations(a.Provider()) {
+			if req.Operation == op.Name {
+				return a.readDiskPosture(ctx, req, op)
+			}
+		}
+	}
+	for _, op := range gcpVaultOperations() {
+		if req.Operation == op.Name {
+			return a.readBackupVaultEvidence(ctx, req, op)
+		}
+	}
+	if req.Operation == provider.GCPSQLBackupPlansOperation {
+		return a.readSQLBackupPlans(ctx, req)
+	}
+	if req.Operation == gcpAuditOperation || req.Operation == gcpAuditParentOperation {
+		return a.readProjectAuditConfig(ctx, req)
+	}
+	if req.Operation == gcpEffectiveAuditOperation {
+		return a.readEffectiveProjectAudit(ctx, req)
+	}
+	if req.Operation == gcpCustomRoleOperation || req.Operation == provider.GCPPredefinedRoleOperation {
+		return a.readRoleDefinition(ctx, req)
+	}
+	if req.Operation == gcpPermissionCatalogOperation {
+		return a.queryTestablePermissions(ctx, req)
+	}
+	if req.Operation == gcpProjectPermissionOperation || req.Operation == gcpResourcePermissionOperation {
+		return a.troubleshootIAMPermission(ctx, req)
+	}
 	if detail, ok := instanceDetailFor(model.ProviderGCP, req.Operation); ok {
 		if err := validateInstanceDetailRequest(detail, req); err != nil {
 			return provider.Page{}, err
 		}
-		return a.readScopedDetail(ctx, req, func(scoped *gcpAdapter) (provider.Page, error) {
+		return a.readScopedDetail(ctx, req, func(scoped *gcpAdapter, req provider.NativeRequest) (provider.Page, error) {
 			return scoped.getInstanceDetail(ctx, req, detail)
 		})
 	}
@@ -149,7 +221,10 @@ func (a *gcpAdapter) NativeRead(ctx context.Context, req provider.NativeRequest)
 		if err := validateDeepDetailRequest(detail, req); err != nil {
 			return provider.Page{}, err
 		}
-		return a.readScopedDetail(ctx, req, func(scoped *gcpAdapter) (provider.Page, error) {
+		if req.Operation == provider.GCPBucketAccessOperation {
+			return a.readGCPBucketAccess(ctx, req)
+		}
+		return a.readScopedDetail(ctx, req, func(scoped *gcpAdapter, req provider.NativeRequest) (provider.Page, error) {
 			return scoped.readDeepDetail(ctx, req, detail)
 		})
 	}
@@ -188,7 +263,7 @@ func (a *gcpAdapter) NativeRead(ctx context.Context, req provider.NativeRequest)
 	}
 }
 
-func (a *gcpAdapter) hasMonitoringProject() bool {
+func (a *gcpAdapter) hasProjectScope() bool {
 	if strings.HasPrefix(a.profile.Options["asset_scope"], "projects/") {
 		return true
 	}

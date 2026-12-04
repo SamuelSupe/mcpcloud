@@ -92,6 +92,7 @@ func build() error {
 		return err
 	}
 	files := map[string]string{
+		"README.md":                     "README.md",
 		"docs/install.zh-CN.md":         "docs/install.zh-CN.md",
 		"docs/setup.zh-CN.md":           "docs/setup.zh-CN.md",
 		"docs/agent-setup.md":           "docs/agent-setup.md",
@@ -155,7 +156,6 @@ func build() error {
 	sort.Strings(names)
 	shared = append(shared, entry{"DEPENDENCIES.txt", []byte(strings.Join(names, "\n") + "\n"), 0644})
 	shared = append(shared, notices...)
-	shared = append(shared, entry{"README.md", []byte("# MCPCloud " + *version + "\n\n安装与使用说明：docs/install.zh-CN.md\n\n本包不含云凭证或已启用的云账号配置。源码提交：" + commit + "。\n"), 0644})
 	var artifacts []artifact
 	for _, target := range []struct{ os, arch string }{{"windows", "amd64"}, {"windows", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
 		name := "mcpcloud_" + *version + "_" + target.os + "_" + target.arch

@@ -39,14 +39,24 @@ func init() {
 func (a *azureAdapter) Provider() model.Provider { return model.ProviderAzure }
 func (a *azureAdapter) Profile() string          { return a.name }
 func (a *azureAdapter) Capabilities() []provider.Capability {
-	c := capabilities(model.ProviderAzure, azureResourcesOperation, azureMetricsOperation, azureCostsOperation)
+	c := capabilities(model.ProviderAzure, azureResourcesOperation, azureMetricsOperation, azureCostsOperation, a.profile)
 	for i := range c {
+		if c[i].Source == model.SourceStorageAccess && (len(a.profile.Scopes.Subscriptions) == 0 || !storageAccessAllowed(a.profile, "microsoft.storage")) {
+			c[i].Status = "not_configured"
+		}
+		if c[i].Source == model.SourceDatabasePosture && (len(a.profile.Scopes.Subscriptions) == 0 || !databasePostureAllowed(a.profile, "dbforpostgresql")) {
+			c[i].Status = "not_configured"
+		}
 		if c[i].Source == model.SourceIAM {
 			c[i].Status = "available"
+			c[i].Operations = append(c[i].Operations, azureCallerPermissionsOperation, azureRoleAssignmentsAtScope, azureDenyAssignmentsAtScope, provider.AzureProviderOperationsCatalog)
 		}
 		if c[i].Source == model.SourceMetrics && !hasExactRegion(a.profile.Regions) {
 			c[i].Status = "not_configured"
 			c[i].Notes = "requires at least one exact profile region for the subscription-scope metrics API"
+		}
+		if c[i].Source == model.SourceNetworkRules && (len(a.profile.Scopes.Subscriptions) == 0 || !a.allowsNetworkRules()) {
+			c[i].Status = "not_configured"
 		}
 	}
 	return c
@@ -61,6 +71,12 @@ func (a *azureAdapter) Operations() []provider.Operation {
 	})}
 	operations = append(operations, nativeProductOperations(model.ProviderAzure, "resourcegraph")...)
 	operations = append(operations, instanceDetailOperations(model.ProviderAzure)...)
+	operations = append(operations, azureDiagnosticSettingsOperation(), azureAKSAuditSpec(), azureActivityDeliverySpec(), azureActivityArchiveSpec(), azureEventHubSpec(), azureAncestorActivitySpec())
+	operations = append(operations, azurePostgreSQLSessionsSpec())
+	operations = append(operations, azurePostgreSQLSecurityOperations()...)
+	operations = append(operations, azureIAMEvidenceOperations()...)
+	operations = append(operations, diskPostureOperations(a.Provider())...)
+	operations = append(operations, objectACLOperation(a.Provider()))
 	return append(operations, deepDetailOperations(model.ProviderAzure)...)
 }
 func (a *azureAdapter) Readiness(context.Context) model.ProfileStatus {
@@ -68,6 +84,21 @@ func (a *azureAdapter) Readiness(context.Context) model.ProfileStatus {
 }
 
 func (a *azureAdapter) Query(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
+	if req.Source == model.SourceAuditPosture {
+		return a.queryAuditPosture(ctx, req)
+	}
+	if req.Source == model.SourceDatabasePosture {
+		return a.listPostgreSQLPosture(ctx, req)
+	}
+	if req.Source == model.SourceStorageAccess {
+		return a.listStorageAccess(ctx, req)
+	}
+	if req.Source == model.SourceNetworkRules {
+		if len(req.Accounts) != 1 {
+			return provider.Page{}, &provider.Error{Code: "invalid_scope", Operation: provider.AzureSecurityGroupRulesOperation, Message: "Azure network rules require one subscription per target"}
+		}
+		return a.listSecurityGroupRules(ctx, req.Accounts[0], req.PageToken)
+	}
 	if req.Source == model.SourceMetrics {
 		return a.queryMetrics(ctx, req)
 	}
@@ -95,6 +126,47 @@ func (a *azureAdapter) Query(ctx context.Context, req provider.QueryRequest) (pr
 }
 
 func (a *azureAdapter) NativeRead(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {
+	if req.Operation == azureAKSAuditOperation {
+		return a.readAKSAudit(ctx, req)
+	}
+	if req.Operation == provider.AzurePathACLOperation {
+		return a.readAzurePathACL(ctx, req)
+	}
+	if req.Operation == provider.AzureDiskPostureOperation || req.Operation == provider.AzureSnapshotPostureOperation {
+		for _, op := range diskPostureOperations(a.Provider()) {
+			if req.Operation == op.Name {
+				return a.readDiskPosture(ctx, req, op)
+			}
+		}
+	}
+	for _, op := range azureIAMEvidenceOperations() {
+		if req.Operation == op.Name {
+			return a.readAuthorizationEvidence(ctx, req, op)
+		}
+	}
+	if req.Operation == provider.AzurePostgreSQLSessionsOperation {
+		return a.readPostgreSQLSessions(ctx, req, azurePostgreSQLSessionsSpec())
+	}
+	for _, op := range azurePostgreSQLSecurityOperations() {
+		if req.Operation == op.Name {
+			return a.readPostgreSQLSecurity(ctx, req, op)
+		}
+	}
+	if req.Operation == azureAuditOperation {
+		return a.readDiagnosticSettings(ctx, req)
+	}
+	if req.Operation == provider.AzureAncestorActivitySettings {
+		return a.readAncestorActivitySettings(ctx, req)
+	}
+	if req.Operation == azureActivityDeliveryOperation {
+		return a.readActivityDelivery(ctx, req)
+	}
+	if req.Operation == azureEventHubOperation {
+		return a.readActivityEventHub(ctx, req)
+	}
+	if req.Operation == azureActivityArchiveOperation {
+		return a.readActivityArchive(ctx, req)
+	}
 	if detail, ok := instanceDetailFor(model.ProviderAzure, req.Operation); ok {
 		return a.getVirtualMachineDetail(ctx, req, detail)
 	}
@@ -237,18 +309,22 @@ func (a *azureAdapter) graph(ctx context.Context, query string, subscriptions []
 }
 
 func (a *azureAdapter) accessToken(ctx context.Context, operation string) (string, error) {
+	return a.tokenForScope(ctx, operation, "https://management.azure.com/.default")
+}
+
+func (a *azureAdapter) tokenForScope(ctx context.Context, operation, scope string) (string, error) {
 	defaultCred, secretCred, err := a.credential()
 	if err != nil {
 		return "", &provider.Error{Code: "authentication_error", Operation: operation, Message: err.Error()}
 	}
 	if defaultCred != nil {
-		access, err := defaultCred.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{"https://management.azure.com/.default"}})
+		access, err := defaultCred.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{scope}})
 		if err != nil {
 			return "", &provider.Error{Code: "authentication_error", Operation: operation, Message: err.Error()}
 		}
 		return access.Token, nil
 	}
-	access, err := secretCred.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{"https://management.azure.com/.default"}})
+	access, err := secretCred.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{scope}})
 	if err != nil {
 		return "", &provider.Error{Code: "authentication_error", Operation: operation, Message: err.Error()}
 	}

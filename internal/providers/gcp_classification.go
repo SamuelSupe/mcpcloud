@@ -10,6 +10,8 @@ func classifyGCP(assetType string) (string, string) {
 		return "compute", "instance"
 	case "compute.googleapis.com/disk":
 		return "compute", "disk"
+	case "compute.googleapis.com/snapshot":
+		return "compute", "snapshot"
 	case "storage.googleapis.com/bucket":
 		return "storage", "bucket"
 	case "container.googleapis.com/cluster":

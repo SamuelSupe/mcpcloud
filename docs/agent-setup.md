@@ -4,6 +4,8 @@
 
 从 v0.3.0 起，能够执行本机命令的 Agent 可直接运行 `mcpcloud help` 学习独立查询流程。内置帮助为英文，`mcpcloud help dsl` 提供查询示例，`mcpcloud help errors` 说明脚本如何处理 JSON、部分失败和退出码。
 
+v0.4.0 支持用统一 DSL 读取网络、存储、数据库和审计配置。先查看 `mcpcloud schema --source storage_access` 等对应来源的字段和权限。执行后先读取 `status`、`coverage`、`errors` 和 `stats.truncated`，再使用字段证据判定。
+
 ## 输入与权限边界
 
 1. 明确用户要配置的云平台、已有身份来源、账号/项目/订阅、区域和功能，以及配置文件位置。只补问无法从已有信息确定的事项。

@@ -12,7 +12,6 @@ import (
 type cursorState struct {
 	expires  time.Time
 	rows     []map[string]any
-	columns  []string
 	base     model.QueryResult
 	pageSize int
 }
@@ -50,14 +49,7 @@ func (s *CursorStore) Put(state cursorState) string {
 		}
 		delete(s.entries, oldestKey)
 	}
-	random := make([]byte, 24)
-	if _, err := rand.Read(random); err != nil {
-		panic(err)
-	}
-	token := base64.RawURLEncoding.EncodeToString(random)
-	state.expires = s.clock().Add(s.ttl)
-	s.entries[token] = state
-	return token
+	return s.putLocked(state)
 }
 
 func (s *CursorStore) storedRowsLocked() int {
@@ -83,10 +75,10 @@ func (s *CursorStore) Next(token string) (model.QueryResult, bool) {
 	}
 	result := state.base
 	result.Rows = append([]map[string]any(nil), state.rows[:count]...)
-	result.Columns = state.columns
 	result.Stats.Returned = len(result.Rows)
 	result.NextCursor = ""
 	if count < len(state.rows) {
+		clear(state.rows[:count])
 		state.rows = state.rows[count:]
 		result.NextCursor = s.putLocked(state)
 	}

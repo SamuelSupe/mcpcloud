@@ -28,12 +28,15 @@ type azurePostgreSQLDetailResponse struct {
 		State            string `json:"state"`
 		AvailabilityZone string `json:"availabilityZone"`
 		CreateTime       string `json:"createTime"`
-		Storage          struct {
+		AuthConfig       struct {
+			ActiveDirectoryAuth, PasswordAuth string
+		} `json:"authConfig"`
+		Storage struct {
 			StorageSizeGB int    `json:"storageSizeGB"`
 			AutoGrow      string `json:"autoGrow"`
 		} `json:"storage"`
 		Backup struct {
-			BackupRetentionDays int    `json:"backupRetentionDays"`
+			BackupRetentionDays *int   `json:"backupRetentionDays"`
 			GeoRedundantBackup  string `json:"geoRedundantBackup"`
 		} `json:"backup"`
 		HighAvailability struct {
@@ -67,8 +70,8 @@ type azureAKSDetailResponse struct {
 		ProvisioningState        string `json:"provisioningState"`
 		KubernetesVersion        string `json:"kubernetesVersion"`
 		CurrentKubernetesVersion string `json:"currentKubernetesVersion"`
-		EnableRBAC               bool   `json:"enableRBAC"`
-		DisableLocalAccounts     bool   `json:"disableLocalAccounts"`
+		EnableRBAC               *bool  `json:"enableRBAC"`
+		DisableLocalAccounts     *bool  `json:"disableLocalAccounts"`
 		SupportPlan              string `json:"supportPlan"`
 		NetworkProfile           struct {
 			NetworkPlugin string `json:"networkPlugin"`
@@ -77,14 +80,19 @@ type azureAKSDetailResponse struct {
 			ServiceCIDR   string `json:"serviceCidr"`
 		} `json:"networkProfile"`
 		APIServerAccessProfile struct {
-			EnablePrivateCluster           bool `json:"enablePrivateCluster"`
-			EnablePrivateClusterPublicFQDN bool `json:"enablePrivateClusterPublicFQDN"`
-			DisableRunCommand              bool `json:"disableRunCommand"`
+			EnablePrivateCluster           *bool    `json:"enablePrivateCluster"`
+			EnablePrivateClusterPublicFQDN *bool    `json:"enablePrivateClusterPublicFQDN"`
+			DisableRunCommand              bool     `json:"disableRunCommand"`
+			AuthorizedIPRanges             []string `json:"authorizedIPRanges"`
 		} `json:"apiServerAccessProfile"`
 		SecurityProfile struct {
+			AzureKeyVaultKMS *struct {
+				Enabled *bool  `json:"enabled"`
+				KeyID   string `json:"keyId"`
+			} `json:"azureKeyVaultKms"`
 			Defender struct {
 				SecurityMonitoring struct {
-					Enabled bool `json:"enabled"`
+					Enabled *bool `json:"enabled"`
 				} `json:"securityMonitoring"`
 			} `json:"defender"`
 		} `json:"securityProfile"`
@@ -138,6 +146,13 @@ func (a *azureAdapter) readDeepDetail(ctx context.Context, request provider.Nati
 	if err != nil {
 		return provider.Page{}, deepParameterError(spec.operation, err)
 	}
+	source, err := publicIPv4DetailSource(request.Params, spec.operation)
+	if err != nil {
+		return provider.Page{}, err
+	}
+	if source.IsValid() && (!databasePostureAllowed(a.profile, spec.service) || !validAzureStorageSegment(resourceGroup) || !validAzureStorageSegment(name)) {
+		return provider.Page{}, &provider.Error{Code: "scope_not_allowed", Operation: spec.operation, Message: "public source assessment requires one allowed PostgreSQL server"}
+	}
 	token, err := a.accessToken(ctx, spec.operation)
 	if err != nil {
 		return provider.Page{}, attributeInstanceDetailError(err, spec.operation)
@@ -152,7 +167,18 @@ func (a *azureAdapter) readDeepDetail(ctx context.Context, request provider.Nati
 		if detail.ID == "" {
 			return provider.Page{Requests: 1}, deepNotFound(spec.operation, spec.kind)
 		}
-		return oneDeepDetailPage(a.azurePostgreSQLDetailRow(detail, subscription, resourceGroup)), nil
+		want := "/subscriptions/" + subscription + "/resourceGroups/" + resourceGroup + "/providers/Microsoft.DBforPostgreSQL/flexibleServers/" + name
+		if !strings.EqualFold(detail.ID, want) {
+			return provider.Page{Requests: 1}, invalidDatabaseResponse(spec.operation, "Azure returned a different PostgreSQL server")
+		}
+		row := a.azurePostgreSQLDetailRow(detail, subscription, resourceGroup)
+		if !source.IsValid() {
+			return oneDeepDetailPage(row), nil
+		}
+		if _, err := verifyAzureResourceRegion(detail.Location, request.Region, a.profile.Regions, spec.operation); err != nil {
+			return provider.Page{Requests: 1}, err
+		}
+		return a.readPostgreSQLPublicSource(ctx, request, row, detail.Properties.Network.PublicNetworkAccess, source), nil
 	}
 	var detail azureAKSDetailResponse
 	endpoint := base + "Microsoft.ContainerService/managedClusters/" + url.PathEscape(name) + "?api-version=2025-10-01"
@@ -162,7 +188,20 @@ func (a *azureAdapter) readDeepDetail(ctx context.Context, request provider.Nati
 	if detail.ID == "" {
 		return provider.Page{Requests: 1}, deepNotFound(spec.operation, spec.kind)
 	}
-	return oneDeepDetailPage(a.azureAKSDetailRow(detail, subscription, resourceGroup)), nil
+	want := "/subscriptions/" + subscription + "/resourceGroups/" + resourceGroup + "/providers/Microsoft.ContainerService/managedClusters/" + name
+	if !strings.EqualFold(detail.ID, want) {
+		return provider.Page{Requests: 1}, invalidDatabaseResponse(spec.operation, "Azure returned a different AKS cluster")
+	}
+	if _, err := verifyAzureResourceRegion(detail.Location, request.Region, a.profile.Regions, spec.operation); err != nil {
+		return provider.Page{Requests: 1}, err
+	}
+	page := oneDeepDetailPage(a.azureAKSDetailRow(detail, subscription, resourceGroup))
+	auditBatchEvidence(page.Rows[0])
+	e := newControlPlaneEvidence(ctx, request, detail.ID, &page)
+	if err := a.collectAKSAudit(e); err != nil {
+		e.fail("audit_enabled", err)
+	}
+	return page, nil
 }
 
 func azureDetailGET(ctx context.Context, endpoint, token, operation string, target any) error {
@@ -177,6 +216,9 @@ func azureDetailGET(ctx context.Context, endpoint, token, operation string, targ
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if response.StatusCode == http.StatusForbidden {
+			return &provider.Error{Code: "permission_denied", Operation: operation, Message: "Azure denied the resource read"}
+		}
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
 		code := "azure_api_error"
 		if response.StatusCode == http.StatusNotFound {
@@ -188,6 +230,87 @@ func azureDetailGET(ctx context.Context, endpoint, token, operation string, targ
 		return &provider.Error{Code: "invalid_provider_response", Operation: operation, Message: err.Error()}
 	}
 	return nil
+}
+
+func (a *azureAdapter) listPostgreSQLPosture(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
+	op := provider.AzureDatabasePostureOperation
+	if err := databasePostureScope(a.profile, "dbforpostgresql", op, req.Accounts); err != nil {
+		return provider.Page{}, err
+	}
+	subscription, err := exactDetailScope(a.profile.Scopes.Subscriptions, req.Accounts[0], op, "subscription_id")
+	if err != nil {
+		return provider.Page{}, err
+	}
+	const version = "2024-08-01"
+	path := "/subscriptions/" + url.PathEscape(subscription) + "/providers/Microsoft.DBforPostgreSQL/flexibleServers"
+	endpoint := "https://management.azure.com" + path + "?api-version=" + version
+	if req.PageToken != "" {
+		if !validAzureARMContinuation(req.PageToken, path, version) {
+			return provider.Page{}, &provider.Error{Code: "invalid_cursor", Operation: op, Message: "cursor does not match this Azure PostgreSQL subscription"}
+		}
+		endpoint = req.PageToken
+	}
+	token, err := a.accessToken(ctx, op)
+	if err != nil {
+		return provider.Page{}, attributeInstanceDetailError(err, op)
+	}
+	var response struct {
+		Value    *[]azurePostgreSQLDetailResponse `json:"value"`
+		NextLink string                           `json:"nextLink"`
+	}
+	page := provider.Page{Requests: 1}
+	if err := azureDetailGET(ctx, endpoint, token, op, &response); err != nil {
+		return page, err
+	}
+	if response.Value == nil || (response.NextLink != "" && !validAzureARMContinuation(response.NextLink, path, version)) {
+		return page, invalidDatabaseResponse(op, "Azure returned an invalid PostgreSQL server list or continuation link")
+	}
+	page.NextToken = response.NextLink
+	page.Scanned = len(*response.Value)
+	for _, server := range *response.Value {
+		parts := strings.Split(strings.TrimPrefix(server.ID, "/"), "/")
+		if len(parts) != 8 || !strings.EqualFold(parts[0], "subscriptions") || !strings.EqualFold(parts[1], subscription) || !strings.EqualFold(parts[2], "resourceGroups") || !strings.EqualFold(parts[4], "providers") || !strings.EqualFold(parts[5], "Microsoft.DBforPostgreSQL") || !strings.EqualFold(parts[6], "flexibleServers") || parts[3] == "" || server.Name == "" || !strings.EqualFold(parts[7], server.Name) || server.Location == "" {
+			return provider.Page{Requests: 1}, invalidDatabaseResponse(op, "Azure returned an invalid PostgreSQL server identity or a server outside the configured subscription")
+		}
+		if !storageRegionAllowed(server.Location, a.profile.Regions) {
+			continue
+		}
+		row := a.azurePostgreSQLDetailRow(server, subscription, parts[3])
+		properties := server.Properties
+		fields := map[string]any{
+			"publicly_accessible":                     azureDatabaseSetting(properties.Network.PublicNetworkAccess),
+			"geo_redundant_backup_enabled":            azureDatabaseSetting(properties.Backup.GeoRedundantBackup),
+			"encryption_enabled":                      nil,
+			"customer_managed_encryption_key_enabled": nil,
+			"backup_enabled":                          nil,
+			"backup_retention_days":                   nil,
+		}
+		fields["password_authentication_enabled"] = azureDatabaseSetting(properties.AuthConfig.PasswordAuth)
+		fields["entra_authentication_enabled"] = azureDatabaseSetting(properties.AuthConfig.ActiveDirectoryAuth)
+		if days := properties.Backup.BackupRetentionDays; days != nil && *days > 0 {
+			fields["backup_enabled"], fields["backup_retention_days"] = true, *days
+		}
+		switch properties.DataEncryption.Type {
+		case "SystemManaged":
+			fields["encryption_enabled"], fields["customer_managed_encryption_key_enabled"] = true, false
+		case "AzureKeyVault":
+			fields["encryption_enabled"], fields["customer_managed_encryption_key_enabled"] = true, true
+		}
+		applyDatabasePosture(row, fields)
+		page.Rows = append(page.Rows, row)
+	}
+	return page, nil
+}
+
+func azureDatabaseSetting(value string) any {
+	switch strings.ToLower(value) {
+	case "enabled":
+		return true
+	case "disabled":
+		return false
+	default:
+		return nil
+	}
 }
 
 func (a *azureAdapter) azurePostgreSQLDetailRow(detail azurePostgreSQLDetailResponse, subscription, resourceGroup string) map[string]any {
@@ -210,13 +333,22 @@ func (a *azureAdapter) azurePostgreSQLDetailRow(detail azurePostgreSQLDetailResp
 	attributes["billing_mode"] = detail.SKU.Tier
 	attributes["subnet_id"] = detail.Properties.Network.DelegatedSubnetResourceID
 	setPosture(row, "encryption_enabled", detail.Properties.DataEncryption.Type != "")
-	setPosture(row, "backup_enabled", detail.Properties.Backup.BackupRetentionDays > 0)
-	setPosture(row, "backup_retention_days", detail.Properties.Backup.BackupRetentionDays)
+	setPosture(row, "backup_enabled", valueOrZero(detail.Properties.Backup.BackupRetentionDays) > 0)
+	setPosture(row, "backup_retention_days", valueOrZero(detail.Properties.Backup.BackupRetentionDays))
 	setPosture(row, "geo_redundant_backup_enabled", strings.EqualFold(detail.Properties.Backup.GeoRedundantBackup, "Enabled"))
 	setPosture(row, "multi_zone", strings.Contains(strings.ToLower(detail.Properties.HighAvailability.Mode), "zone") || detail.Properties.HighAvailability.StandbyAvailabilityZone != "")
 	setPosture(row, "publicly_accessible", strings.EqualFold(detail.Properties.Network.PublicNetworkAccess, "Enabled"))
 	setPosture(row, "private_endpoint_enabled", detail.Properties.Network.DelegatedSubnetResourceID != "" || detail.Properties.Network.PrivateDNSEntryResourceID != "")
 	setPosture(row, "storage_auto_resize", strings.EqualFold(detail.Properties.Storage.AutoGrow, "Enabled"))
+	evidence := map[string]any{}
+	for field, raw := range map[string]string{"password_authentication_enabled": detail.Properties.AuthConfig.PasswordAuth, "entra_authentication_enabled": detail.Properties.AuthConfig.ActiveDirectoryAuth} {
+		value := azureDatabaseSetting(raw)
+		evidence[field] = databaseToggleEvidence(value != nil)
+		if value != nil {
+			setPosture(row, field, value)
+		}
+	}
+	attributes["evidence"] = evidence
 	row["native"].(map[string]any)["instance_type"] = detail.SKU.Name
 	return row
 }
@@ -248,13 +380,27 @@ func (a *azureAdapter) azureAKSDetailRow(detail azureAKSDetailResponse, subscrip
 	setRelated(row, "node_pool_ids", pools)
 	setRelated(row, "subnet_ids", subnets)
 	setRelated(row, "availability_zones", zones)
-	private := detail.Properties.APIServerAccessProfile.EnablePrivateCluster
-	setPosture(row, "private_endpoint_enabled", private)
-	setPosture(row, "public_endpoint_enabled", !private || detail.Properties.APIServerAccessProfile.EnablePrivateClusterPublicFQDN)
-	setPosture(row, "local_accounts_disabled", detail.Properties.DisableLocalAccounts)
-	setPosture(row, "rbac_enabled", detail.Properties.EnableRBAC)
+	access := detail.Properties.APIServerAccessProfile
+	if access.EnablePrivateCluster != nil {
+		setPosture(row, "private_endpoint_enabled", *access.EnablePrivateCluster)
+		setPosture(row, "public_endpoint_enabled", !*access.EnablePrivateCluster)
+	}
+	if access.AuthorizedIPRanges != nil {
+		setPosture(row, "authorized_source_cidrs", access.AuthorizedIPRanges)
+	}
+	if access.EnablePrivateClusterPublicFQDN != nil {
+		setPosture(row, "private_cluster_public_fqdn_enabled", *access.EnablePrivateClusterPublicFQDN)
+	}
+	setPostureBool(row, "local_accounts_disabled", detail.Properties.DisableLocalAccounts)
+	setPostureBool(row, "rbac_enabled", detail.Properties.EnableRBAC)
 	setPosture(row, "run_command_disabled", detail.Properties.APIServerAccessProfile.DisableRunCommand)
-	setPosture(row, "security_monitoring_enabled", detail.Properties.SecurityProfile.Defender.SecurityMonitoring.Enabled)
+	setPostureBool(row, "security_monitoring_enabled", detail.Properties.SecurityProfile.Defender.SecurityMonitoring.Enabled)
+	if kms := detail.Properties.SecurityProfile.AzureKeyVaultKMS; kms != nil {
+		setPostureBool(row, "secrets_kms_encryption_enabled", kms.Enabled)
+		if kms.Enabled != nil && *kms.Enabled && kms.KeyID != "" {
+			setPosture(row, "customer_managed_secrets_encryption", true)
+		}
+	}
 	return row
 }
 

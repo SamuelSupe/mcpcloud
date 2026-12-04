@@ -2,15 +2,18 @@ package providers
 
 import (
 	"context"
-	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/responses"
-	"github.com/aliyun/alibaba-cloud-sdk-go/services/cs"
-	"github.com/aliyun/alibaba-cloud-sdk-go/services/rds"
+	"fmt"
 	"io"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/provider"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/responses"
+	"github.com/aliyun/alibaba-cloud-sdk-go/services/cs"
+	"github.com/aliyun/alibaba-cloud-sdk-go/services/rds"
+
+	"mcpcloud/internal/config"
+	"mcpcloud/internal/provider"
 )
 
 type rdsIdentityStub struct {
@@ -92,6 +95,27 @@ func TestAlibabaDeepDetailResponseIdentity(t *testing.T) {
 		}
 		if e != nil && strings.Contains(e.Error(), "forbidden-value") {
 			t.Fatal("provider payload leaked")
+		}
+	}
+	for _, tc := range []struct {
+		endpoints string
+		public    any
+	}{
+		{`[{"endpoint_type":"private","load_balancer_id":"nlb-private","endpoint":"forbidden-endpoint"}]`, false},
+		{`[{"endpoint_type":"private","load_balancer_id":"nlb-private"},{"endpoint_type":"public","load_balancer_id":"nlb-public"}]`, true},
+		{`[{"endpoint_type":"private","load_balancer_id":"nlb-private"},{"endpoint_type":"undocumented"}]`, nil},
+	} {
+		csStub.body = `{"cluster_id":"c-test","region_id":"cn-hangzhou","external_loadbalancer_id":"lb-ingress","control_plane_endpoints_config":{"internal_dns_config":{"enabled":true,"bind_vpcs":["vpc-bound"]},"load_balancers_config":` + tc.endpoints + `}}`
+		page, err := a.NativeRead(context.Background(), cr)
+		if err != nil || len(page.Rows) != 1 {
+			t.Fatalf("could not read ACK API server endpoints: %+v %v", page, err)
+		}
+		attrs := page.Rows[0]["attributes"].(map[string]any)
+		posture, related := attrs["posture"].(map[string]any), attrs["related"].(map[string]any)
+		if posture["public_endpoint_enabled"] != tc.public || posture["private_endpoint_enabled"] != true || posture["control_plane_internal_dns_enabled"] != true ||
+			fmt.Sprint(related["control_plane_private_load_balancer_ids"]) != "[nlb-private]" || fmt.Sprint(related["ingress_load_balancer_ids"]) != "[lb-ingress]" ||
+			fmt.Sprint(related["control_plane_dns_vpc_ids"]) != "[vpc-bound]" || strings.Contains(fmt.Sprint(attrs), "forbidden-endpoint") {
+			t.Fatalf("incorrect ACK control plane and ingress separation: %+v", attrs)
 		}
 	}
 	csStub.nilResponse = true

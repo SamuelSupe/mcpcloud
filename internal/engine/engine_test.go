@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"mcpcloud/internal/config"
@@ -305,10 +307,10 @@ func TestQueryAggregatesAndSortsGroups(t *testing.T) {
 	if len(result.Rows) != 2 {
 		t.Fatalf("Rows = %#v, want two provider groups", result.Rows)
 	}
-	if result.Rows[0]["provider"] != "aws" || result.Rows[0]["count"] != 2 || result.Rows[0]["sum_attributes_cost"] != 30.0 || result.Rows[0]["avg_attributes_cost"] != 15.0 {
+	if result.Rows[0]["provider"] != "aws" || result.Rows[0]["count"] != 2 || result.Rows[0]["sum_attributes_cost"] != json.Number("30") || result.Rows[0]["avg_attributes_cost"] != json.Number("15") {
 		t.Fatalf("aws aggregate row = %#v, want count=2 sum=30 avg=15", result.Rows[0])
 	}
-	if result.Rows[1]["provider"] != "gcp" || result.Rows[1]["count"] != 1 || result.Rows[1]["sum_attributes_cost"] != 5.0 || result.Rows[1]["avg_attributes_cost"] != 5.0 {
+	if result.Rows[1]["provider"] != "gcp" || result.Rows[1]["count"] != 1 || result.Rows[1]["sum_attributes_cost"] != json.Number("5") || result.Rows[1]["avg_attributes_cost"] != json.Number("5") {
 		t.Fatalf("gcp aggregate row = %#v, want count=1 sum=5 avg=5", result.Rows[1])
 	}
 }
@@ -323,12 +325,14 @@ func TestQueryPaginatesAndCursorIsSingleUse(t *testing.T) {
 			{"name": "c", "id": "3"},
 		},
 	}
-	engine := newTestEngine(t, adapter)
+	limits := config.Default().Limits
+	limits.MaxPageSize = 2
+	engine := newTestEngineWithLimits(t, limits, adapter)
 	query, err := dsl.Parse(`resources | sort name asc`, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("dsl.Parse() error = %v", err)
 	}
-	first, err := engine.Query(context.Background(), query, 2)
+	first, err := engine.Query(context.Background(), query, 0)
 	if err != nil {
 		t.Fatalf("Query() error = %v", err)
 	}
@@ -960,7 +964,7 @@ func TestGlobalCostRegionScopeIsFilteredLocallyAndExplainedAsResidual(t *testing
 	if len(plan.Targets) != 1 || plan.Targets[0].Region != "" {
 		t.Fatalf("Explain() targets = %#v, want one global target", plan.Targets)
 	}
-	if !containsString(plan.Residual, "scope.region") || containsString(plan.Pushdown, "scope.region") {
+	if !slices.Contains(plan.Residual, "scope.region") || slices.Contains(plan.Pushdown, "scope.region") {
 		t.Fatalf("Explain() pushdown/residual = (%#v, %#v), want local region residual", plan.Pushdown, plan.Residual)
 	}
 	result, err := engine.Query(context.Background(), query, 100)
@@ -990,7 +994,411 @@ func TestRegionSpecificTargetsPushDownRegionScope(t *testing.T) {
 	if len(plan.Targets) != 1 || plan.Targets[0].Region != "us-east-1" {
 		t.Fatalf("Explain() targets = %#v, want one exact-region target", plan.Targets)
 	}
-	if !containsString(plan.Pushdown, "scope.region") || containsString(plan.Residual, "scope.region") {
+	if !slices.Contains(plan.Pushdown, "scope.region") || slices.Contains(plan.Residual, "scope.region") {
 		t.Fatalf("Explain() pushdown/residual = (%#v, %#v), want region pushdown", plan.Pushdown, plan.Residual)
+	}
+}
+
+func TestGlobalRegionLimitCountsMatchingRowsAcrossPages(t *testing.T) {
+	limits := config.Default().Limits
+	limits.MaxScannedItems, limits.MaxProviderRequests = 2, 2
+	a := &queryRequestAdapter{profile: "billing", provider: model.ProviderAWS, queryPage: func(req provider.QueryRequest) provider.Page {
+		if req.PageToken == "" {
+			return provider.Page{Rows: []map[string]any{{"region": "eu-west-1"}}, NextToken: "second"}
+		}
+		return provider.Page{Rows: []map[string]any{{"region": "us-east-1"}}}
+	}}
+	e := newTestEngineWithLimits(t, limits, a)
+	q, err := e.Parse(`costs | range last 24h | scope region in ("us-east-1") | limit 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.QueryAll(t.Context(), q)
+	if err != nil || r.Status != "ok" || r.Stats.Scanned != 2 || r.Stats.Requests != 2 || r.Stats.Truncated || len(r.Rows) != 1 || r.Rows[0]["region"] != "us-east-1" {
+		t.Fatalf("expected the matching second page, complete at the exact budget: %+v, %v", r, err)
+	}
+	if calls := a.requests(); len(calls) != 2 || calls[0].Limit != 2 || calls[1].Limit != 1 {
+		t.Fatalf("provider page sizes must use the remaining scan budget before local filtering: %+v", calls)
+	}
+}
+
+func TestCountDistinguishesMissingEvidenceFromEmptyInventory(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status string
+		rows   []map[string]any
+	}{
+		{"unreadable", errors.New("access denied"), "failed", nil},
+		{"empty", nil, "ok", []map[string]any{{"count": 0}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEngine(t, &engineAdapter{profile: "inventory", provider: model.ProviderAWS, queryErr: tc.err})
+			q, err := e.Parse("resources | summarize count()")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := e.QueryAll(t.Context(), q)
+			if err != nil || r.Status != tc.status || !reflect.DeepEqual(r.Rows, tc.rows) {
+				t.Fatalf("result = %+v, %v", r, err)
+			}
+		})
+	}
+}
+
+func TestGroupKeysAndZeroCountPreserveInventoryValues(t *testing.T) {
+	a := &engineAdapter{profile: "inventory", provider: model.ProviderAWS, rows: []map[string]any{
+		{"region": "a\x00b", "kind": "c"}, {"region": "a", "kind": "b\x00c"},
+		{"region": "a", "kind": "b\x00c", "name": "third"},
+	}}
+	e := newTestEngine(t, a)
+	q, err := e.Parse("resources | summarize count(name) by region, kind")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.QueryAll(t.Context(), q)
+	want := []map[string]any{{"region": "a\x00b", "kind": "c", "count_name": 0}, {"region": "a", "kind": "b\x00c", "count_name": 1}}
+	if err != nil || !reflect.DeepEqual(r.Rows, want) {
+		t.Fatalf("got %#v, %v, want %#v", r.Rows, err, want)
+	}
+}
+
+func TestPostureReadsOnlyInventoryRowsThatCanMatch(t *testing.T) {
+	for _, tc := range []struct {
+		filter string
+		calls  int
+		status string
+	}{
+		{`kind == "cluster" and attributes.posture.audit_enabled exists`, 0, "ok"},
+		{`kind == "cluster" or attributes.posture.audit_enabled exists`, 1, "partial"},
+		{`not (kind == "disk" and attributes.encrypted exists)`, 1, "partial"},
+	} {
+		t.Run(tc.filter, func(t *testing.T) {
+			a := &engineAdapter{profile: "aws", provider: model.ProviderAWS,
+				rows:       []map[string]any{{"id": "vol-a", "kind": "disk", "region": "us-east-1", "native": map[string]any{"resource_type": "ec2:volume"}}},
+				operations: []provider.Operation{{Name: provider.AWSVolumePostureOperation}},
+				nativeErr:  &provider.Error{Code: "permission_denied"},
+			}
+			e := newTestEngine(t, a)
+			q, err := e.Parse("resources | include posture | where " + tc.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := e.QueryAll(t.Context(), q)
+			if err != nil || a.nativeCalls != tc.calls || r.Status != tc.status || r.Stats.Scanned != 1 {
+				t.Fatalf("calls=%d, result=%+v, err=%v", a.nativeCalls, r, err)
+			}
+		})
+	}
+}
+
+func TestQueryLimitOnTiedSortUsesPlannedProfileOrder(t *testing.T) {
+	ready := make(chan struct{})
+	adapter := func(name string) *queryRequestAdapter {
+		return &queryRequestAdapter{profile: name, provider: model.ProviderAWS, queryPage: func(provider.QueryRequest) provider.Page {
+			if name == "slow" {
+				<-ready
+			} else {
+				close(ready)
+			}
+			return provider.Page{Rows: []map[string]any{{"profile": name, "name": "same"}}}
+		}}
+	}
+	e := newTestEngine(t, adapter("slow"), adapter("fast"))
+	q, err := e.Parse(`resources | scope profile in ("slow","fast") | sort name asc | limit 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.QueryAll(t.Context(), q)
+	if err != nil || len(r.Rows) != 1 || r.Rows[0]["profile"] != "slow" || !r.Stats.Truncated {
+		t.Fatalf("unexpected limited result: %+v, %v", r, err)
+	}
+}
+
+func TestBatchReadRetryBackoffUsesAttemptNumber(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var started []time.Time
+		_, calls, err := readPageWithRetry(t.Context(), 140, 1, func(budget int) (provider.Page, error) {
+			started = append(started, time.Now())
+			if len(started) == 1 {
+				return provider.Page{Requests: 65}, &provider.Error{Code: "throttled", Retryable: true}
+			}
+			return provider.Page{Requests: 1}, nil
+		}, nil)
+		if err != nil || calls != 66 || len(started) != 2 || started[1].Sub(started[0]) != 100*time.Millisecond {
+			t.Fatalf("calls=%d, attempts=%v, err=%v", calls, started, err)
+		}
+	})
+}
+
+func TestQuerySortMixedNumericAndTextValues(t *testing.T) {
+	a := &engineAdapter{profile: "test", provider: model.ProviderAWS, rows: []map[string]any{{"name": "10"}, {"name": "1a"}, {"name": "2"}}}
+	e := newTestEngine(t, a)
+	q, err := e.Parse("resources | sort name asc | fields name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.QueryAll(t.Context(), q)
+	want := []map[string]any{{"name": "2"}, {"name": "10"}, {"name": "1a"}}
+	if err != nil || !reflect.DeepEqual(r.Rows, want) {
+		t.Fatalf("rows=%v err=%v", r.Rows, err)
+	}
+}
+
+func TestFilteredLimitStopsAfterMatchingPage(t *testing.T) {
+	for _, tc := range []struct {
+		name, stages, id string
+		calls            int
+	}{
+		{"limited", " | fields id | limit 1", "b", 2},
+		{"sorted", " | sort id asc | fields id | limit 1", "a", 3},
+		{"aggregated", " | summarize count()", "", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &queryRequestAdapter{profile: "test", provider: model.ProviderAWS, queryPage: func(req provider.QueryRequest) provider.Page {
+				switch req.PageToken {
+				case "":
+					return provider.Page{Rows: []map[string]any{{"kind": "disk"}}, NextToken: "2"}
+				case "2":
+					return provider.Page{Rows: []map[string]any{{"kind": "cluster", "id": "b"}}, NextToken: "3"}
+				default:
+					return provider.Page{Rows: []map[string]any{{"kind": "cluster", "id": "a"}}}
+				}
+			}}
+			e := newTestEngine(t, a)
+			q, err := e.Parse(`resources | where kind == "cluster"` + tc.stages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := e.QueryAll(t.Context(), q)
+			if err != nil || r.Status != "ok" || len(r.Rows) != 1 || r.Stats.Requests != tc.calls || r.Stats.Scanned != tc.calls || r.Stats.Truncated != (tc.id != "") {
+				t.Fatalf("unexpected result %+v, %v", r, err)
+			}
+			if tc.id != "" && r.Rows[0]["id"] != tc.id || tc.id == "" && r.Rows[0]["count"] != 2 {
+				t.Fatal(r.Rows)
+			}
+		})
+	}
+}
+
+func TestQueryNativeNamespaceMatchesProviderSchema(t *testing.T) {
+	native := map[string]any{"resource_type": "compute.googleapis.com/Instance", "reported_project": "projects/123", "arn": "other-provider-only"}
+	a := &engineAdapter{profile: "test", provider: model.ProviderGCP, rows: []map[string]any{{"id": "vm", "native": native}}}
+	e := newTestEngine(t, a)
+	for _, stages := range []string{" | fields native", " | where not native.arn exists | fields native"} {
+		q, err := e.Parse("resources | include native" + stages)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := e.QueryAll(t.Context(), q)
+		want := []map[string]any{{"native": map[string]any{"resource_type": native["resource_type"]}}}
+		if err != nil || !reflect.DeepEqual(r.Rows, want) {
+			t.Errorf("%s: rows=%v, err=%v", stages, r.Rows, err)
+		}
+	}
+	if len(native) != 3 {
+		t.Fatal("query modified the adapter's native metadata")
+	}
+}
+
+func TestPostureLimitStopsDetailReadsWithinPage(t *testing.T) {
+	scope := map[string]any{"account_id": "1234"}
+	var rows []map[string]any
+	for _, id := range []string{"vol-a", "vol-b"} {
+		rows = append(rows, map[string]any{"id": id, "region": "us-east-1", "scope": scope, "native": map[string]any{"resource_type": "ec2:volume"}})
+	}
+	a := &engineAdapter{profile: "aws", provider: model.ProviderAWS, rows: rows,
+		operations: []provider.Operation{{Name: provider.AWSVolumePostureOperation}},
+		nativePage: provider.Page{Rows: []map[string]any{{"id": "vol-a", "region": "us-east-1", "scope": scope, "attributes": map[string]any{"encrypted": true}}}},
+	}
+	e := newTestEngine(t, a)
+	q, err := e.Parse(`resources | include posture | where attributes.encrypted == true | fields id | limit 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.QueryAll(t.Context(), q)
+	if err != nil || r.Status != "ok" || len(r.Rows) != 1 || r.Rows[0]["id"] != "vol-a" || a.nativeCalls != 1 || !r.Stats.Truncated || r.Stats.Scanned != 2 {
+		t.Fatalf("native reads=%d, result=%+v, err=%v", a.nativeCalls, r, err)
+	}
+}
+
+func TestFilterErrorsPreserveScopeAndGlobalReportingLimit(t *testing.T) {
+	adapter := func(profile string) *engineAdapter {
+		a := &engineAdapter{profile: profile, provider: model.ProviderAWS}
+		for range 60 {
+			a.rows = append(a.rows, map[string]any{"state": []string{"invalid"}})
+		}
+		a.rows = append(a.rows, map[string]any{"state": "ready", "profile": profile})
+		return a
+	}
+	e := newTestEngine(t, adapter("a"), adapter("b"))
+	q, err := e.Parse(`resources | scope profile in ("a","b") | where state starts_with "r" | fields profile | limit 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.QueryAll(t.Context(), q)
+	if err != nil || r.Status != "partial" || len(r.Rows) != 1 || r.Rows[0]["profile"] != "a" || len(r.Errors) != 101 || r.Coverage.Succeeded != 2 || r.Stats.Scanned != 122 {
+		t.Fatalf("unexpected result %+v, %v", r, err)
+	}
+	for i, issue := range r.Errors[:100] {
+		want := "a"
+		if i >= 60 {
+			want = "b"
+		}
+		if issue.Code != "filter_error" || issue.Profile != want {
+			t.Fatalf("error %d: %+v", i, issue)
+		}
+	}
+	if last := r.Errors[100]; last.Code != "filter_errors_truncated" || !strings.Contains(last.Message, "20 additional") {
+		t.Fatalf("overflow: %+v", last)
+	}
+}
+
+func TestPostureLimitAtRequestBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name, stages, wantStatus string
+		wantCode                 string
+		incomplete               *provider.Error
+	}{
+		{name: "limit met", stages: " | limit 1", wantStatus: "ok"},
+		{name: "limit unmet", stages: " | limit 2", wantStatus: "partial", wantCode: "query_budget_exceeded"},
+		{name: "sort requires all pages", stages: " | sort id asc | limit 1", wantStatus: "partial", wantCode: "query_budget_exceeded"},
+		{name: "provider issue retained", stages: " | limit 1", wantStatus: "partial", wantCode: "upstream_result_limit", incomplete: &provider.Error{Code: "upstream_result_limit"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &queryRequestAdapter{profile: "test", provider: model.ProviderAWS, queryPage: func(provider.QueryRequest) provider.Page {
+				return provider.Page{Rows: []map[string]any{{"id": "a", "kind": "instance"}}, NextToken: "next", Incomplete: tc.incomplete}
+			}}
+			limits := config.Default().Limits
+			limits.MaxProviderRequests = 1
+			e := newTestEngineWithLimits(t, limits, a)
+			q, err := e.Parse(`resources | include posture | where kind == "instance"` + tc.stages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := e.QueryAll(t.Context(), q)
+			if err != nil || r.Status != tc.wantStatus || len(r.Rows) != 1 || !r.Stats.Truncated || r.Stats.Requests != 1 {
+				t.Fatalf("result=%+v err=%v", r, err)
+			}
+			if tc.wantCode == "" {
+				if len(r.Errors) != 0 || r.Coverage.Succeeded != 1 {
+					t.Fatal(r)
+				}
+			} else if len(r.Errors) != 1 || r.Errors[0].Code != tc.wantCode || r.Coverage.Incomplete != 1 {
+				t.Fatal(r)
+			}
+		})
+	}
+}
+
+func TestQueriesKeepAdjacentLargeNumbersDistinct(t *testing.T) {
+	const low, high = "9007199254740992", "9007199254740993"
+	e := newTestEngine(t, &engineAdapter{profile: "a", provider: model.ProviderAWS, rows: []map[string]any{
+		{"id": "high", "attributes": map[string]any{"n": json.Number(high)}},
+		{"id": "low", "attributes": map[string]any{"n": int64(9007199254740992)}},
+		{"id": "uint", "attributes": map[string]any{"n": uint64(18446744073709551615)}},
+	}})
+	for _, tc := range []struct{ stages, want string }{
+		{"where attributes.n == " + high + " | fields id", `[{"id":"high"}]`},
+		{"where attributes.n in (" + low + ", 18446744073709551615) | fields id", `[{"id":"low"},{"id":"uint"}]`},
+		{"where attributes.n > " + low + " | fields id", `[{"id":"high"},{"id":"uint"}]`},
+		{"sort attributes.n asc | fields id", `[{"id":"low"},{"id":"high"},{"id":"uint"}]`},
+		{"summarize min(attributes.n), max(attributes.n)", `[{"max_attributes_n":18446744073709551615,"min_attributes_n":9007199254740992}]`},
+	} {
+		t.Run(tc.stages, func(t *testing.T) {
+			q, err := e.Parse("resources | " + tc.stages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := e.QueryAll(t.Context(), q)
+			rows, marshalErr := json.Marshal(r.Rows)
+			if err != nil || marshalErr != nil || r.Status != "ok" || string(rows) != tc.want {
+				t.Fatalf("rows=%s status=%s errors=%v err=%v", rows, r.Status, r.Errors, err)
+			}
+		})
+	}
+}
+
+func TestQueryDecimalAggregates(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		values []any
+		want   string
+	}{
+		{"decimal amounts", []any{0.1, "0.2"}, `[{"avg_attributes_n":0.15,"sum_attributes_n":0.3}]`},
+		{"cancellation", []any{json.Number("100000000000000000"), int64(1), json.Number("-100000000000000000")}, `[{"avg_attributes_n":0.3333333333333333,"sum_attributes_n":1}]`},
+		{"large exact mean", []any{int64(9007199254740992), int64(9007199254740994)}, `[{"avg_attributes_n":9007199254740993,"sum_attributes_n":18014398509481986}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &engineAdapter{profile: "a", provider: model.ProviderAWS}
+			for _, v := range tc.values {
+				a.rows = append(a.rows, map[string]any{"attributes": map[string]any{"n": v}})
+			}
+			e := newTestEngine(t, a)
+			q, err := e.Parse("resources | summarize avg(attributes.n), sum(attributes.n)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := e.QueryAll(t.Context(), q)
+			rows, marshalErr := json.Marshal(r.Rows)
+			if err != nil || marshalErr != nil || string(rows) != tc.want {
+				t.Fatalf("rows=%s, err=%v", rows, err)
+			}
+		})
+	}
+}
+
+func TestNumericGroupKeysAcrossProviderRepresentations(t *testing.T) {
+	a := &engineAdapter{profile: "a", provider: model.ProviderAWS}
+	for _, n := range []any{json.Number("1.00"), 1, 1.0, json.Number("1e0"), "1", "01", json.Number("9007199254740993"), int64(9007199254740992)} {
+		a.rows = append(a.rows, map[string]any{"attributes": map[string]any{"n": n}})
+	}
+	e := newTestEngine(t, a)
+	q, err := e.Parse("resources | summarize count() by attributes.n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.QueryAll(t.Context(), q)
+	var counts []any
+	for _, row := range r.Rows {
+		counts = append(counts, row["count"])
+	}
+	if err != nil || !reflect.DeepEqual(counts, []any{4, 1, 1, 1, 1}) {
+		t.Fatalf("rows=%v, err=%v", r.Rows, err)
+	}
+}
+
+func TestAggregateFiniteRangeAndIntermediateOverflow(t *testing.T) {
+	for _, tc := range []struct {
+		values []any
+		agg    string
+		valid  bool
+	}{
+		{[]any{"1e308", "1e308"}, "avg", true},
+		{[]any{"1e308", "1e308"}, "sum", false},
+		{[]any{0, "-0e-999999999"}, "sum", true},
+		{[]any{1, "1e-999999999"}, "min", false},
+		{[]any{1, "NaN"}, "max", false},
+	} {
+		a := &engineAdapter{profile: "a", provider: model.ProviderAWS}
+		for _, n := range tc.values {
+			a.rows = append(a.rows, map[string]any{"attributes": map[string]any{"n": n}})
+		}
+		e := newTestEngine(t, a)
+		q, err := e.Parse("resources | summarize " + tc.agg + "(attributes.n)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := e.QueryAll(t.Context(), q)
+		if tc.valid {
+			if err != nil || len(r.Rows) != 1 || r.Status != "ok" {
+				t.Fatalf("%s %v: %v %v", tc.agg, tc.values, r, err)
+			}
+		} else {
+			var pe *provider.Error
+			if !errors.As(err, &pe) || pe.Code != "invalid_provider_response" {
+				t.Fatalf("%s %v: %v", tc.agg, tc.values, err)
+			}
+		}
 	}
 }

@@ -323,34 +323,42 @@ func bigQueryParameter(name, typeName, value string) map[string]any {
 }
 
 func gcpJSONRequest(ctx context.Context, client *http.Client, method, endpoint string, body []byte, operation string, target any) error {
+	_, err := gcpJSONRequestStatus(ctx, client, method, endpoint, body, operation, target)
+	return err
+}
+
+func gcpJSONRequestStatus(ctx context.Context, client *http.Client, method, endpoint string, body []byte, operation string, target any) (int, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return &provider.Error{Code: "gcp_api_error", Operation: operation, Message: err.Error(), Retryable: true}
+		return 0, &provider.Error{Code: "gcp_api_error", Operation: operation, Message: err.Error(), Retryable: true}
 	}
 	defer response.Body.Close()
 	if err := providerHTTPStatus(response, operation, "gcp_api_error"); err != nil {
-		return err
+		return response.StatusCode, err
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(target); err != nil {
-		return &provider.Error{Code: "invalid_provider_response", Operation: operation, Message: err.Error()}
+		return response.StatusCode, &provider.Error{Code: "invalid_provider_response", Operation: operation, Message: err.Error()}
 	}
-	return nil
+	return response.StatusCode, nil
 }
 
 func providerHTTPStatus(response *http.Response, operation, code string) error {
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		return nil
+	}
+	if response.StatusCode == http.StatusForbidden {
+		return &provider.Error{Code: "permission_denied", Operation: operation, Message: "cloud provider denied the resource read"}
 	}
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
 	return &provider.Error{Code: code, Operation: operation, Message: fmt.Sprintf("HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(body))), Retryable: response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500}

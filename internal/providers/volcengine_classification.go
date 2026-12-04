@@ -12,6 +12,8 @@ func classifyVolcengine(service, nativeType string) (string, string) {
 	switch typeName {
 	case "volcengine::ecs::instance":
 		return "compute", "instance"
+	case "volcengine::storageebs::snapshot":
+		return "compute", "snapshot"
 	case "volcengine::storageebs::volume":
 		return "compute", "disk"
 	case "volcengine::tos::bucket":

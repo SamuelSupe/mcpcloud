@@ -249,7 +249,7 @@ func decodeAzureCostPage(body io.Reader, subscription, profile string) (provider
 				values[columns[i]] = value
 			}
 		}
-		amount, err := numericValue(firstNonNil(values["cost"], values["totalcost"], values["pretaxcost"]))
+		amount, err := parseAmount(fmt.Sprint(firstNonNil(values["cost"], values["totalcost"], values["pretaxcost"])))
 		if err != nil {
 			return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: azureCostsOperation, Message: "cost amount is invalid"}
 		}

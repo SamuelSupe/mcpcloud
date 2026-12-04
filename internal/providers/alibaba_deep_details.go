@@ -54,25 +54,38 @@ var newAlibabaCSDetailClient = func(profile config.Profile, region string) (alib
 }
 
 type alibabaACKDetailResponse struct {
-	ClusterID          string         `json:"cluster_id"`
-	Name               string         `json:"name"`
-	State              string         `json:"state"`
-	RegionID           string         `json:"region_id"`
-	ZoneID             string         `json:"zone_id"`
-	ClusterType        string         `json:"cluster_type"`
-	KubernetesVersion  string         `json:"current_version"`
-	Created            string         `json:"created"`
-	Updated            string         `json:"updated"`
-	VPCID              string         `json:"vpc_id"`
-	VSwitchID          string         `json:"vswitch_id"`
-	VSwitchIDs         []string       `json:"vswitch_ids"`
-	ContainerCIDR      string         `json:"container_cidr"`
-	ServiceCIDR        string         `json:"service_cidr"`
-	SecurityGroupID    string         `json:"security_group_id"`
-	DeletionProtection bool           `json:"deletion_protection"`
-	PrivateZone        bool           `json:"private_zone"`
-	Profile            string         `json:"profile"`
-	Tags               alibabaACKTags `json:"tags"`
+	ClusterID             string          `json:"cluster_id"`
+	Name                  string          `json:"name"`
+	State                 string          `json:"state"`
+	RegionID              string          `json:"region_id"`
+	ZoneID                string          `json:"zone_id"`
+	ClusterType           string          `json:"cluster_type"`
+	KubernetesVersion     string          `json:"current_version"`
+	Created               string          `json:"created"`
+	Updated               string          `json:"updated"`
+	VPCID                 string          `json:"vpc_id"`
+	VSwitchID             string          `json:"vswitch_id"`
+	VSwitchIDs            []string        `json:"vswitch_ids"`
+	ContainerCIDR         string          `json:"container_cidr"`
+	ServiceCIDR           string          `json:"service_cidr"`
+	SecurityGroupID       string          `json:"security_group_id"`
+	DeletionProtection    bool            `json:"deletion_protection"`
+	PrivateZone           *bool           `json:"private_zone"`
+	IngressLoadBalancerID string          `json:"external_loadbalancer_id"`
+	MetaData              json.RawMessage `json:"meta_data"`
+	MasterURL             json.RawMessage `json:"master_url"`
+	ControlPlaneEndpoints *struct {
+		InternalDNS *struct {
+			Enabled *bool    `json:"enabled"`
+			VPCs    []string `json:"bind_vpcs"`
+		} `json:"internal_dns_config"`
+		LoadBalancers []struct {
+			Type string `json:"endpoint_type"`
+			ID   string `json:"load_balancer_id"`
+		} `json:"load_balancers_config"`
+	} `json:"control_plane_endpoints_config"`
+	Profile string         `json:"profile"`
+	Tags    alibabaACKTags `json:"tags"`
 }
 
 // ACK has returned tags both as an object and as an array of key/value objects
@@ -266,7 +279,40 @@ func (a *alibabaAdapter) alibabaACKDetailRow(detail alibabaACKDetailResponse, ac
 	attributes["service_cidr"] = detail.ServiceCIDR
 	setRelated(row, "subnet_ids", append(detail.VSwitchIDs, detail.VSwitchID))
 	setRelated(row, "security_group_ids", []string{detail.SecurityGroupID})
+	if endpoints := detail.ControlPlaneEndpoints; endpoints != nil {
+		if dns := endpoints.InternalDNS; dns != nil {
+			setPostureBool(row, "control_plane_internal_dns_enabled", dns.Enabled)
+			setRelated(row, "control_plane_dns_vpc_ids", dns.VPCs)
+		}
+		var publicIDs, privateIDs []string
+		public, private, complete := false, false, len(endpoints.LoadBalancers) > 0
+		for _, endpoint := range endpoints.LoadBalancers {
+			switch endpoint.Type {
+			case "public":
+				public = true
+				if cloudRegionPattern.MatchString(endpoint.ID) {
+					publicIDs = append(publicIDs, endpoint.ID)
+				}
+			case "private":
+				private = true
+				if cloudRegionPattern.MatchString(endpoint.ID) {
+					privateIDs = append(privateIDs, endpoint.ID)
+				}
+			default:
+				complete = false
+			}
+		}
+		if complete || public {
+			setPosture(row, "public_endpoint_enabled", public)
+		}
+		if complete || private {
+			setPosture(row, "private_endpoint_enabled", private)
+		}
+		setRelated(row, "control_plane_public_load_balancer_ids", publicIDs)
+		setRelated(row, "control_plane_private_load_balancer_ids", privateIDs)
+	}
 	setPosture(row, "deletion_protection", detail.DeletionProtection)
-	setPosture(row, "private_endpoint_enabled", detail.PrivateZone)
+	setPostureBool(row, "private_dns_zone_enabled", detail.PrivateZone)
+	setRelated(row, "ingress_load_balancer_ids", []string{detail.IngressLoadBalancerID})
 	return row
 }

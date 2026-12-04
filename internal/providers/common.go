@@ -7,17 +7,17 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"mcpcloud/internal/config"
 	"mcpcloud/internal/model"
+	"mcpcloud/internal/numeric"
 	"mcpcloud/internal/provider"
 )
 
-func capabilities(p model.Provider, inventoryOperation, metricOperation, costOperation string) []provider.Capability {
+func capabilities(p model.Provider, inventoryOperation, metricOperation, costOperation string, profile config.Profile) []provider.Capability {
 	resourceOperations := append([]string{inventoryOperation}, nativeProductOperationNames(p, model.SourceResources)...)
 	resourceOperations = append(resourceOperations, instanceDetailOperationNames(p)...)
 	resourceOperations = append(resourceOperations, deepDetailOperationNames(p)...)
@@ -27,6 +27,10 @@ func capabilities(p model.Provider, inventoryOperation, metricOperation, costOpe
 		{Provider: p, Source: model.SourceIAM, Domains: []string{"iam"}, Kinds: []string{"user", "role", "service_account", "policy", "binding"}, Operations: iamOperations, Status: "inventory", Notes: "IAM inventory coverage depends on the provider resource index"},
 		{Provider: p, Source: model.SourceMetrics, Domains: []string{"monitoring"}, Kinds: []string{"metric"}, Operations: []string{metricOperation}, Status: "available", Notes: "read-only metric time-series connector; metric selectors and live permissions remain provider-specific"},
 		{Provider: p, Source: model.SourceCosts, Domains: []string{"cost"}, Kinds: []string{"cost_record"}, Operations: []string{costOperation}, Status: "available", Notes: "read-only billing connector; data freshness and retention remain provider-specific"},
+		provider.NetworkRuleCapability(p),
+		provider.StorageAccessCapability(p),
+		provider.DatabasePostureCapability(p),
+		configuredAuditPostureCapability(p, profile),
 	}
 }
 
@@ -101,7 +105,7 @@ func metricRow(p model.Provider, profile, selector, service, resourceID, region,
 	return row
 }
 
-func costRow(p model.Provider, profile, recordID, date, account, service, region string, amount float64, currency string) map[string]any {
+func costRow(p model.Provider, profile, recordID, date, account, service, region string, amount json.Number, currency string) map[string]any {
 	observed := time.Now().UTC()
 	row := baseRow(p, profile, recordID, service, service, "cost_record", region, account, observed)
 	if p == model.ProviderHuawei {
@@ -117,10 +121,10 @@ func costRow(p model.Provider, profile, recordID, date, account, service, region
 	return row
 }
 
-func parseAmount(value string) (float64, error) {
-	amount, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+func parseAmount(value string) (json.Number, error) {
+	amount, err := numeric.Canonical(strings.TrimSpace(value))
 	if err != nil {
-		return 0, fmt.Errorf("provider returned an invalid amount")
+		return "", fmt.Errorf("provider returned an invalid amount")
 	}
 	return amount, nil
 }
@@ -176,6 +180,11 @@ func rangeRequired(req provider.QueryRequest, operation string) (time.Time, time
 
 func operation(name string, p model.Provider, service, description string, parameters map[string]any) provider.Operation {
 	return provider.Operation{Name: name, Provider: p, Service: service, Description: description, Parameters: parameters}
+}
+
+func operationEvidence(op provider.Operation, permissions, fields string) provider.Operation {
+	op.Permissions, op.ResultFields = strings.Fields(permissions), strings.Fields(fields)
+	return op
 }
 
 func readiness(name string, p model.Provider, profile config.Profile, requiredEnv []string) model.ProfileStatus {
@@ -244,6 +253,12 @@ func classify(service, nativeType string) (string, string) {
 	native := strings.ToLower(nativeType)
 	serviceName := strings.ToLower(service)
 	switch {
+	case native == "ec2:network-interface" || native == "aws::ec2::networkinterface":
+		return "network", "network_interface"
+	case native == "ec2:subnet" || native == "aws::ec2::subnet":
+		return "network", "subnet"
+	case native == "cloudtrail:trail" || native == "aws::cloudtrail::trail":
+		return "logging", "log_group"
 	case containsAny(v, "iam", "ram", "cam", "role", "policy", "serviceaccount", "service_account"):
 		if strings.Contains(v, "policy") {
 			return "iam", "policy"
@@ -264,6 +279,8 @@ func classify(service, nativeType string) (string, string) {
 		return "database", "database"
 	case containsAny(v, "redis", "elasticache", "memorystore", "dcs", "microsoft.cache"):
 		return "database", "cache"
+	case stringIn([]string{"ec2:snapshot", "aws::ec2::snapshot", "evs.snapshot", "evs.snapshots", "os::cinder::snapshot", "qcs::cbs::snapshot"}, native):
+		return "compute", "snapshot"
 	case containsAny(native, "disk", "volume", "ebs", "evs", "cbs") || containsAny(serviceName, "disk", "volume", "evs", "cbs"):
 		return "compute", "disk"
 	case containsAny(v, "s3", "storage", "bucket", "oss", "obs", "cos", "tos"):

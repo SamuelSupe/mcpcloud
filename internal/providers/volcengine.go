@@ -96,8 +96,17 @@ func init() {
 func (a *volcengineAdapter) Provider() model.Provider { return model.ProviderVolcengine }
 func (a *volcengineAdapter) Profile() string          { return a.name }
 func (a *volcengineAdapter) Capabilities() []provider.Capability {
-	c := capabilities(model.ProviderVolcengine, volcengineResourcesOperation, volcengineMetricsOperation, volcengineCostsOperation)
+	c := capabilities(model.ProviderVolcengine, volcengineResourcesOperation, volcengineMetricsOperation, volcengineCostsOperation, a.profile)
 	for i := range c {
+		if c[i].Source == model.SourceIAM {
+			c[i].Operations = append(c[i].Operations, volcengineIAMRolePoliciesOperation, volcengineIAMPolicyOperation)
+		}
+		if c[i].Source == model.SourceNetworkRules && !groupRulesConfigured(a.profile, "vpc") {
+			c[i].Status = "not_configured"
+		}
+		if c[i].Source == model.SourceStorageAccess && (len(a.profile.Scopes.Accounts) != 1 || !storageAccessAllowed(a.profile, "tos")) {
+			c[i].Status = "not_configured"
+		}
 		if c[i].Source == model.SourceResources {
 			c[i].Operations = append(c[i].Operations, volcengineVKEInventoryOperationNames()...)
 			c[i].Operations = append(c[i].Operations, volcengineNetworkDetailOperationNames()...)
@@ -111,16 +120,36 @@ func (a *volcengineAdapter) Capabilities() []provider.Capability {
 }
 func (a *volcengineAdapter) Operations() []provider.Operation {
 	operations := []provider.Operation{operation(volcengineResourcesOperation, model.ProviderVolcengine, "resourcecenter", "Search Volcengine Resource Center", map[string]any{"resource_type": map[string]any{"type": "string"}, "resource_id": map[string]any{"type": "string"}, "region": map[string]any{"type": "string"}, "service": map[string]any{"type": "string"}, "project_name": map[string]any{"type": "string"}})}
+	operations = append(operations, regionalDiskOperations(a.Provider())...)
+	operations = append(operations, operation(provider.VolcengineSecurityGroupRulesOperation, model.ProviderVolcengine, "vpc", "Read all rules for one Volcengine VPC security group. Returns one provider response", detailParameters("security_group_id")))
 	operations = append(operations, nativeProductOperations(model.ProviderVolcengine, "resourcecenter")...)
 	operations = append(operations, instanceDetailOperations(model.ProviderVolcengine)...)
 	operations = append(operations, deepDetailOperations(model.ProviderVolcengine)...)
 	operations = append(operations, volcengineVKEInventoryOperations()...)
+	storage := operation(provider.VolcengineBucketAccessOperation, model.ProviderVolcengine, "tos", "Verify an owned TOS bucket and read ACL, policy and default encryption evidence", detailParameters("bucket_name"))
+	storage.RequestsPerRead = tosAccessRequests
+	operations = append(operations, storage, objectACLOperation(a.Provider()), tosAnonymousPolicySpec())
+	operations = append(operations, regionalAuditOperation(a.Provider()), regionalDatabaseSecurityOperation(a.Provider()))
+	operations = append(operations, volcengineIAMOperations()...)
 	return append(operations, volcengineNetworkDetailOperations()...)
 }
 func (a *volcengineAdapter) Readiness(context.Context) model.ProfileStatus {
 	return readiness(a.name, model.ProviderVolcengine, a.profile, []string{"VOLCENGINE_ACCESS_KEY_ID", "VOLCENGINE_SECRET_ACCESS_KEY"})
 }
 func (a *volcengineAdapter) Query(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
+	if req.Source == model.SourceAuditPosture {
+		return a.queryAuditPosture(ctx, req)
+	}
+	if req.Source == model.SourceStorageAccess {
+		return a.scanTOSAccess(ctx, req)
+	}
+	if req.Source == model.SourceNetworkRules {
+		target, err := newGroupRuleTarget(a, a.profile, "vpc", provider.VolcengineSecurityGroupRulesOperation, req.Region, req.Accounts)
+		if err != nil {
+			return provider.Page{}, err
+		}
+		return target.query(ctx, req, a.openGroupRules)
+	}
 	if req.Source == model.SourceMetrics {
 		return a.queryMetrics(ctx, req)
 	}
@@ -144,6 +173,38 @@ func (a *volcengineAdapter) Query(ctx context.Context, req provider.QueryRequest
 	return page, err
 }
 func (a *volcengineAdapter) NativeRead(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {
+	if req.Operation == volcengineIAMRolePoliciesOperation || req.Operation == volcengineIAMPolicyOperation {
+		for _, op := range volcengineIAMOperations() {
+			if req.Operation == op.Name {
+				return a.readIAMEvidence(ctx, req, op)
+			}
+		}
+	}
+	if req.Operation == provider.VolcengineDiskPostureOperation || req.Operation == provider.VolcengineSnapshotPostureOperation {
+		return a.readRegionalDisk(ctx, req)
+	}
+	if req.Operation == provider.VolcengineDatabaseSecurityOperation {
+		return a.readDatabaseSecurity(ctx, req)
+	}
+	if req.Operation == volcengineAuditOperation {
+		return a.readVolcengineAudit(ctx, req)
+	}
+	if req.Operation == provider.VolcengineBucketAccessOperation {
+		return a.readTOSAccess(ctx, req)
+	}
+	if req.Operation == provider.VolcengineObjectACLOperation {
+		return a.readTOSObjectACL(ctx, req)
+	}
+	if req.Operation == provider.VolcengineAnonymousPolicyOperation {
+		return a.evaluateTOSAnonymousPolicy(ctx, req)
+	}
+	if req.Operation == provider.VolcengineSecurityGroupRulesOperation {
+		target, err := newGroupRuleTarget(a, a.profile, "vpc", provider.VolcengineSecurityGroupRulesOperation, req.Region, nil)
+		if err != nil {
+			return provider.Page{}, err
+		}
+		return target.native(ctx, req, false, a.openGroupRules)
+	}
 	if detail, ok := instanceDetailFor(model.ProviderVolcengine, req.Operation); ok {
 		return a.describeECSInstance(ctx, req, detail)
 	}

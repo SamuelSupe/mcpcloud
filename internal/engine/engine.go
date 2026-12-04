@@ -6,8 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"sort"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,9 +37,12 @@ type ExplainResult struct {
 	Limit            int                   `json:"limit"`
 	Capabilities     []provider.Capability `json:"capabilities"`
 	CapabilityErrors []string              `json:"capability_errors,omitempty"`
+	IncludeBackups   bool                  `json:"include_backups,omitempty"`
+	IncludePosture   bool                  `json:"include_posture,omitempty"`
 }
 
 const maxFilterErrors = 100
+const maxProviderIssuesPerTarget = 100
 
 type Target struct {
 	Profile  string         `json:"profile"`
@@ -66,23 +68,34 @@ func New(registry *provider.Registry, limits config.Limits) *Engine {
 
 func (e *Engine) Parse(input string) (dsl.Query, error) { return dsl.Parse(input, e.now().UTC()) }
 
+// RequestError identifies a rejected query or native request before a provider call.
+type RequestError struct {
+	Code    string
+	Message string
+}
+
+func (e *RequestError) Error() string { return e.Message }
+
 func (e *Engine) Explain(query dsl.Query) (ExplainResult, error) {
-	targets, errors := e.targets(query)
-	result := ExplainResult{Source: query.Source, Profiles: targetProfiles(targets), Targets: targets, Filter: query.FilterText, Fields: query.Fields, Limit: query.Limit, Capabilities: e.registry.Capabilities(), CapabilityErrors: errors}
-	for _, target := range targets {
-		adapter, _ := e.registry.Get(target.Profile)
-		available := false
-		for _, capability := range adapter.Capabilities() {
-			if capability.Source == query.Source {
-				available = capability.Status == "available" || capability.Status == "inventory"
-				if !available {
-					result.CapabilityErrors = append(result.CapabilityErrors, fmt.Sprintf("profile %q source %s: %s", target.Profile, query.Source, capability.Notes))
-				}
-				break
-			}
+	targets, problems := e.targets(query)
+	result := ExplainResult{Source: query.Source, Profiles: targetProfiles(targets), Targets: targets, Filter: query.FilterText, Fields: query.Fields, Limit: query.Limit, Capabilities: e.registry.Capabilities(), CapabilityErrors: targetErrorMessages(problems)}
+	result.IncludeBackups = query.IncludeBackups
+	result.IncludePosture = query.IncludePosture
+	capabilities := make(map[string]provider.Capability, len(result.Profiles))
+	for _, c := range result.Capabilities {
+		if c.Source == query.Source {
+			capabilities[c.Profile] = c
 		}
-		if !available && !containsCapabilityError(result.CapabilityErrors, target.Profile, query.Source) {
-			result.CapabilityErrors = append(result.CapabilityErrors, fmt.Sprintf("profile %q does not advertise source %s", target.Profile, query.Source))
+	}
+	for _, profile := range result.Profiles {
+		c, ok := capabilities[profile]
+		switch {
+		case !ok:
+			result.CapabilityErrors = append(result.CapabilityErrors, fmt.Sprintf("profile %q does not advertise source %s", profile, query.Source))
+		case c.Status != "available" && c.Status != "inventory":
+			result.CapabilityErrors = append(result.CapabilityErrors, fmt.Sprintf("profile %q source %s: %s", profile, query.Source, c.Notes))
+		case query.IncludeBackups && c.BackupOperation == "":
+			result.CapabilityErrors = append(result.CapabilityErrors, fmt.Sprintf("profile %q does not support database backup history", profile))
 		}
 	}
 	if query.Filter != nil {
@@ -128,7 +141,7 @@ func (e *Engine) Explain(query dsl.Query) (ExplainResult, error) {
 
 func (e *Engine) Query(ctx context.Context, query dsl.Query, pageSize int) (model.QueryResult, error) {
 	if pageSize <= 0 {
-		pageSize = 100
+		pageSize = min(100, e.limits.MaxPageSize)
 	}
 	if pageSize > e.limits.MaxPageSize {
 		return model.QueryResult{}, fmt.Errorf("page_size exceeds maximum %d", e.limits.MaxPageSize)
@@ -138,11 +151,13 @@ func (e *Engine) Query(ctx context.Context, query dsl.Query, pageSize int) (mode
 		return result, err
 	}
 	rows := result.Rows
-	result.Rows = append([]map[string]any(nil), rows[:pageSize]...)
-	result.Stats.Returned = len(result.Rows)
+	result.Rows = nil
 	result.NextCursor = e.cursors.Put(cursorState{
-		rows: rows[pageSize:], columns: result.Columns, base: result, pageSize: pageSize,
+		rows: rows[pageSize:], base: result, pageSize: pageSize,
 	})
+	result.Rows = slices.Clone(rows[:pageSize])
+	clear(rows[:pageSize])
+	result.Stats.Returned = len(result.Rows)
 	return result, nil
 }
 
@@ -153,186 +168,91 @@ func (e *Engine) QueryAll(ctx context.Context, query dsl.Query) (model.QueryResu
 	result := model.QueryResult{TargetProfiles: targetProfiles(targets)}
 	if len(targets) == 0 {
 		if len(targetErrors) > 0 {
-			return model.QueryResult{}, fmt.Errorf("query has no executable targets: %s", strings.Join(targetErrors, "; "))
+			return model.QueryResult{}, &RequestError{Code: "no_executable_targets", Message: fmt.Sprintf("query has no executable targets: %s", strings.Join(targetErrorMessages(targetErrors), "; "))}
 		}
-		return model.QueryResult{}, fmt.Errorf("query has no matching configured profiles")
+		return model.QueryResult{}, &RequestError{Code: "no_executable_targets", Message: "query has no matching configured profiles"}
 	}
 	if len(targets) > e.limits.MaxTargets {
-		return result, fmt.Errorf("query expands to %d targets; maximum is %d", len(targets), e.limits.MaxTargets)
+		return result, &RequestError{Code: "query_budget_exceeded", Message: fmt.Sprintf("query expands to %d targets; maximum is %d", len(targets), e.limits.MaxTargets)}
 	}
 	if err := e.validateTargetBudgets(len(targets)); err != nil {
-		return result, err
+		return result, &RequestError{Code: "query_budget_exceeded", Message: err.Error()}
 	}
-	var metricSelectors []string
-	if query.Source == model.SourceMetrics {
-		metricSelectors, _ = dsl.MetricSelectors(query.Filter)
-	}
+	result.QueryID = newID()
 	perTargetRequests := e.limits.MaxProviderRequests / len(targets)
 	perTargetScan := e.limits.MaxScannedItems / len(targets)
-	rowGoal := min(query.Limit, perTargetScan)
-	if query.Filter != nil || len(query.Aggregates) > 0 || len(query.Sort) > 0 {
-		rowGoal = perTargetScan
+	beforeDetail, afterDetail := query.Filter, dsl.Expr(nil)
+	if query.IncludePosture || query.IncludeBackups {
+		var complete bool
+		beforeDetail, complete = inventoryFilter(query.Filter)
+		if !complete {
+			afterDetail = query.Filter
+		}
 	}
-	queryID := newID()
-	type targetResult struct {
-		target Target
-		page   provider.Page
-		err    error
-	}
-	results := make(chan targetResult, len(targets))
+	results := make([]targetResult, len(targets))
 	var wg sync.WaitGroup
-	for _, target := range targets {
-		target := target
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			select {
-			case e.providerSlots <- struct{}{}:
-				defer func() { <-e.providerSlots }()
-			case <-ctx.Done():
-				results <- targetResult{target: target, err: ctx.Err()}
-				return
-			}
-			adapter, _ := e.registry.Get(target.Profile)
-			request := provider.QueryRequest{Source: query.Source, Region: target.Region}
-			if target.Scope != "" {
-				request.Accounts = []string{target.Scope}
-			}
-			if query.Range != nil {
-				request.Start, request.End = &query.Range.Start, &query.Range.End
-			}
-			request.Step = query.Step
-			requests := []provider.QueryRequest{request}
-			if len(metricSelectors) > 0 {
-				requests = make([]provider.QueryRequest, 0, len(metricSelectors))
-				for _, selector := range metricSelectors {
-					metricRequest := request
-					metricRequest.Metrics = []string{selector}
-					requests = append(requests, metricRequest)
-				}
-			}
-			operation := operationForSource(adapter, query.Source)
-			observe := func(attempt int, page provider.Page, err error, started time.Time) {
-				e.recordAudit(ctx, AuditEvent{CorrelationID: queryID, Provider: target.Provider, Profile: target.Profile, Source: query.Source, Operation: operation, Scope: target.Scope, Region: target.Region, Attempt: attempt}, page, err, started)
-			}
-			var combined provider.Page
-			for requestIndex := range requests {
-				request := requests[requestIndex]
-				seenTokens := map[string]bool{}
-				readPage := func() (provider.Page, error) {
-					page, err := adapter.Query(ctx, request)
-					if err == nil && seenTokens[page.NextToken] {
-						return page, &provider.Error{Code: "invalid_provider_response", Operation: operation, Message: "provider returned a repeated pagination cursor"}
-					}
-					return page, err
-				}
-				for combined.Requests < perTargetRequests && combined.Scanned < perTargetScan && len(combined.Rows) < rowGoal {
-					request.Limit = min(e.limits.MaxPageSize, perTargetScan-combined.Scanned)
-					request.Limit = min(request.Limit, rowGoal-len(combined.Rows))
-					page, attempts, err := readPageWithRetry(ctx, min(3, perTargetRequests-combined.Requests), readPage, observe)
-					combined.Requests += attempts
-					if err != nil {
-						results <- targetResult{target: target, page: combined, err: err}
-						return
-					}
-					pageScanned := max(page.Scanned, len(page.Rows))
-					scanRemaining := perTargetScan - combined.Scanned
-					rowRemaining := rowGoal - len(combined.Rows)
-					appendCount := min(len(page.Rows), min(scanRemaining, rowRemaining))
-					combined.Rows = append(combined.Rows, page.Rows[:appendCount]...)
-					combined.Scanned += min(pageScanned, scanRemaining)
-					combined.NextToken = page.NextToken
-					if pageScanned > scanRemaining || len(page.Rows) > appendCount {
-						combined.NextToken = "local_execution_limit_reached"
-					}
-					if page.NextToken == "" {
-						break
-					}
-					seenTokens[page.NextToken] = true
-					request.PageToken = page.NextToken
-				}
-				if combined.Requests >= perTargetRequests || combined.Scanned >= perTargetScan || len(combined.Rows) >= rowGoal {
-					if requestIndex+1 < len(requests) {
-						combined.NextToken = "additional_metric_selectors_truncated"
-					}
-					break
-				}
-			}
-			results <- targetResult{target: target, page: combined}
-		}()
+	for i, target := range targets {
+		wg.Go(func() {
+			results[i] = e.readTarget(ctx, result.QueryID, query, target, perTargetRequests, perTargetScan, beforeDetail, afterDetail)
+		})
 	}
 	wg.Wait()
-	close(results)
 	var rows []map[string]any
 	coverage := model.Coverage{Planned: len(targets) + len(targetErrors), Failed: len(targetErrors)}
-	errorsOut := make([]model.QueryError, 0, len(targetErrors))
-	for _, message := range targetErrors {
-		errorsOut = append(errorsOut, model.QueryError{Code: "target_skipped", Message: message})
-	}
-	requests, scanned, visitedRows := 0, 0, 0
-	filterErrorsOmitted := 0
+	errorsOut := targetErrors
+	requests, scanned := 0, 0
+	anyPageRead := false
 	filterErrorCount := 0
 	truncated := false
-	for result := range results {
+	for _, result := range results {
+		anyPageRead = anyPageRead || result.hasPage
 		requests += result.page.Requests
 		scanned += result.page.Scanned
 		if result.err != nil {
 			coverage.Failed++
 			errorsOut = append(errorsOut, toQueryError(result.target, result.err))
+		} else if len(result.issues) != 0 {
+			coverage.Incomplete++
 		} else {
 			coverage.Succeeded++
 		}
-		if result.page.NextToken != "" {
+		if len(result.issues) != 0 {
+			truncated = true
+			errorsOut = append(errorsOut, result.issues...)
+			if result.omittedIssues > 0 {
+				err := &provider.Error{Code: "provider_issues_truncated", Message: fmt.Sprintf("%d additional provider issues exceeded the per-target reporting limit", result.omittedIssues)}
+				errorsOut = append(errorsOut, toQueryError(result.target, err))
+			}
+		}
+		if result.moreRows {
 			truncated = true
 		}
-		for _, row := range result.page.Rows {
-			if visitedRows >= e.limits.MaxScannedItems {
-				truncated = true
-				break
-			}
-			visitedRows++
-			if !rowMatchesRegions(row, result.target.regions) {
-				continue
-			}
-			if query.Filter != nil {
-				ok, err := query.Filter.Eval(row)
-				if err != nil {
-					if filterErrorCount < maxFilterErrors {
-						errorsOut = append(errorsOut, model.QueryError{Provider: result.target.Provider, Profile: result.target.Profile, Scope: result.target.Scope, Region: result.target.Region, Code: "filter_error", Message: sanitizeError(err.Error())})
-						filterErrorCount++
-					} else {
-						filterErrorsOmitted++
-					}
-					continue
-				}
-				if !ok {
-					continue
-				}
-			}
-			if !query.IncludeNative {
-				delete(row, "native")
-			}
-			rows = append(rows, row)
+		remaining := max(0, maxFilterErrors-filterErrorCount)
+		for _, message := range result.filterErrors[:min(remaining, len(result.filterErrors))] {
+			errorsOut = append(errorsOut, model.QueryError{Provider: result.target.Provider, Profile: result.target.Profile, Scope: result.target.Scope, Region: result.target.Region, Code: "filter_error", Message: message})
 		}
+		filterErrorCount += result.filterErrorCount
+		rows = append(rows, result.page.Rows...)
 	}
-	if filterErrorsOmitted > 0 {
-		errorsOut = append(errorsOut, model.QueryError{Code: "filter_errors_truncated", Message: fmt.Sprintf("%d additional filter errors omitted after the %d-error limit", filterErrorsOmitted, maxFilterErrors)})
+	if filterErrorCount > maxFilterErrors {
+		errorsOut = append(errorsOut, model.QueryError{Code: "filter_errors_truncated", Message: fmt.Sprintf("%d additional filter errors omitted after the %d-error limit", filterErrorCount-maxFilterErrors, maxFilterErrors)})
 	}
-	if len(query.Aggregates) > 0 {
-		rows = aggregateRows(rows, query.Aggregates, query.GroupBy)
+	if anyPageRead && len(query.Aggregates) > 0 {
+		var err error
+		rows, err = aggregateRows(rows, query.Aggregates, query.GroupBy)
+		if err != nil {
+			return result, err
+		}
 	}
 	sortRows(rows, query.Sort)
 	if len(rows) > query.Limit {
 		rows = rows[:query.Limit]
 		truncated = true
 	}
-	if scanned >= e.limits.MaxScannedItems || requests >= e.limits.MaxProviderRequests {
-		truncated = true
-	}
 	rows = projectRows(rows, query.Fields)
 	columns := inferColumns(rows, query.Fields)
 	status := "ok"
-	if coverage.Succeeded == 0 && len(rows) == 0 {
+	if !anyPageRead {
 		status = "failed"
 	} else if coverage.Failed > 0 || len(errorsOut) > 0 {
 		status = "partial"
@@ -340,7 +260,6 @@ func (e *Engine) QueryAll(ctx context.Context, query dsl.Query) (model.QueryResu
 	if len(rows) == 0 {
 		rows = nil
 	}
-	result.QueryID = queryID
 	result.Status = status
 	result.Columns = columns
 	result.Rows = rows
@@ -369,27 +288,26 @@ func (e *Engine) NativeRead(ctx context.Context, profile string, request provide
 func (e *Engine) NativeReadWithID(ctx context.Context, correlationID, profile string, request provider.NativeRequest) (provider.Page, error) {
 	adapter, ok := e.registry.Get(profile)
 	if !ok {
-		return provider.Page{}, fmt.Errorf("unknown profile %q", profile)
+		return provider.Page{}, &RequestError{Code: "unknown_profile", Message: fmt.Sprintf("unknown profile %q", profile)}
 	}
 	if request.Limit <= 0 {
 		request.Limit = min(100, e.limits.MaxPageSize)
 	}
 	if request.Limit > e.limits.MaxPageSize {
-		return provider.Page{}, fmt.Errorf("page size exceeds maximum %d", e.limits.MaxPageSize)
+		return provider.Page{}, &RequestError{Code: "invalid_arguments", Message: fmt.Sprintf("page size exceeds maximum %d", e.limits.MaxPageSize)}
 	}
 	var selected *provider.Operation
 	for _, operation := range adapter.Operations() {
 		if operation.Name == request.Operation {
-			operation := operation
 			selected = &operation
 			break
 		}
 	}
 	if selected == nil {
-		return provider.Page{}, fmt.Errorf("operation %q is not registered for profile %q", request.Operation, profile)
+		return provider.Page{}, &RequestError{Code: "operation_not_registered", Message: fmt.Sprintf("operation %q is not registered for profile %q", request.Operation, profile)}
 	}
 	if err := selected.ValidateParams(request.Params); err != nil {
-		return provider.Page{}, err
+		return provider.Page{}, &RequestError{Code: "invalid_parameters", Message: err.Error()}
 	}
 	select {
 	case e.providerSlots <- struct{}{}:
@@ -400,7 +318,12 @@ func (e *Engine) NativeReadWithID(ctx context.Context, correlationID, profile st
 	if correlationID == "" {
 		correlationID = newID()
 	}
-	page, requests, err := readPageWithRetry(ctx, min(3, e.limits.MaxProviderRequests), func() (provider.Page, error) {
+	budget := min(max(3, selected.RequestsPerRead), e.limits.MaxProviderRequests)
+	if selected.CollectsProviderPages {
+		budget = e.limits.MaxProviderRequests
+	}
+	page, requests, err := readPageWithRetry(ctx, budget, selected.RequestsPerRead, func(requestBudget int) (provider.Page, error) {
+		request.RequestBudget = requestBudget
 		page, err := adapter.NativeRead(ctx, request)
 		if err == nil && request.PageToken != "" && page.NextToken == request.PageToken {
 			return page, &provider.Error{Code: "invalid_provider_response", Operation: request.Operation, Message: "provider returned a repeated pagination cursor"}
@@ -410,12 +333,24 @@ func (e *Engine) NativeReadWithID(ctx context.Context, correlationID, profile st
 		e.recordAudit(ctx, AuditEvent{CorrelationID: correlationID, Provider: adapter.Provider(), Profile: profile, Source: sourceForOperation(adapter, request.Operation), Operation: request.Operation, Scope: scopeForNative(request.Params), Region: request.Region, Attempt: attempt}, page, err, started)
 	})
 	page.Requests = requests
+	if page.Incomplete != nil {
+		issue := *page.Incomplete
+		issue.Operation = request.Operation
+		issue.Message = sanitizeError(issue.Message)
+		page.Incomplete = &issue
+	}
 	if err == nil {
 		return page, nil
 	}
+	if canceled := ctx.Err(); canceled != nil {
+		return page, canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return page, err
+	}
 	var providerErr *provider.Error
 	if errors.As(err, &providerErr) {
-		return page, &provider.Error{Code: providerErr.Code, Message: sanitizeError(providerErr.Message), Operation: providerErr.Operation, Retryable: providerErr.Retryable}
+		return page, &provider.Error{Code: providerErr.Code, Message: sanitizeError(providerErr.Message), Operation: providerErr.Operation, ResourceID: providerErr.ResourceID, Retryable: providerErr.Retryable}
 	}
 	return page, errors.New(sanitizeError(err.Error()))
 }
@@ -430,20 +365,20 @@ func (e *Engine) validateTargetBudgets(targets int) error {
 	return nil
 }
 
-func (e *Engine) targets(query dsl.Query) ([]Target, []string) {
+func (e *Engine) targets(query dsl.Query) ([]Target, []model.QueryError) {
 	wantedProfiles := query.Scope.Profiles
 	if len(wantedProfiles) == 0 {
 		wantedProfiles = e.registry.Profiles()
 	}
 	var targets []Target
-	var problems []string
+	var problems []model.QueryError
 	for _, name := range wantedProfiles {
 		adapter, ok := e.registry.Get(name)
 		if !ok {
-			problems = append(problems, fmt.Sprintf("profile %q is not configured", name))
+			problems = append(problems, model.QueryError{Profile: name, Code: "target_skipped", Message: fmt.Sprintf("profile %q is not configured", name)})
 			continue
 		}
-		if len(query.Scope.Providers) > 0 && !containsProvider(query.Scope.Providers, adapter.Provider()) {
+		if len(query.Scope.Providers) > 0 && !slices.Contains(query.Scope.Providers, adapter.Provider()) {
 			continue
 		}
 		regions := append([]string(nil), query.Scope.Regions...)
@@ -452,7 +387,8 @@ func (e *Engine) targets(query dsl.Query) ([]Target, []string) {
 		}); ok {
 			resolved, err := resolver.TargetRegions(query.Source, regions)
 			if err != nil {
-				problems = append(problems, fmt.Sprintf("profile %q: %s", name, sanitizeError(err.Error())))
+				problems = append(problems, model.QueryError{Provider: adapter.Provider(), Profile: name, Code: "target_skipped",
+					Message: fmt.Sprintf("profile %q: %s", name, sanitizeError(err.Error()))})
 				continue
 			}
 			regions = resolved
@@ -484,7 +420,7 @@ func (e *Engine) targets(query dsl.Query) ([]Target, []string) {
 		}
 		for _, region := range regions {
 			for _, scope := range scopes {
-				targets = append(targets, Target{Profile: name, Provider: adapter.Provider(), Scope: scope, Region: region, regions: append([]string(nil), query.Scope.Regions...)})
+				targets = append(targets, Target{Profile: name, Provider: adapter.Provider(), Scope: scope, Region: region, regions: query.Scope.Regions})
 				if len(targets) > e.limits.MaxTargets {
 					return targets, problems
 				}
@@ -494,26 +430,32 @@ func (e *Engine) targets(query dsl.Query) ([]Target, []string) {
 	return targets, problems
 }
 
+func targetErrorMessages(problems []model.QueryError) []string {
+	var messages []string
+	for _, problem := range problems {
+		messages = append(messages, problem.Message)
+	}
+	return messages
+}
+
 func targetProfiles(targets []Target) []string {
 	var profiles []string
 	for _, target := range targets {
-		if !containsString(profiles, target.Profile) {
-			profiles = append(profiles, target.Profile)
-		}
+		profiles = appendUnique(profiles, target.Profile)
 	}
 	return profiles
 }
 
 func rowMatchesRegions(row map[string]any, regions []string) bool {
-	if len(regions) == 0 || containsString(regions, "*") {
+	if len(regions) == 0 || slices.Contains(regions, "*") {
 		return true
 	}
 	region, _ := row["region"].(string)
-	return containsString(regions, region)
+	return slices.Contains(regions, region)
 }
 
 func appendUnique(values []string, value string) []string {
-	if containsString(values, value) {
+	if slices.Contains(values, value) {
 		return values
 	}
 	return append(values, value)
@@ -527,20 +469,12 @@ func toQueryError(target Target, err error) model.QueryError {
 		return model.QueryError{Provider: target.Provider, Profile: target.Profile, Scope: target.Scope, Region: target.Region, Code: "canceled", Message: "provider request canceled"}
 	}
 	result := model.QueryError{Provider: target.Provider, Profile: target.Profile, Scope: target.Scope, Region: target.Region, Code: "provider_error", Message: sanitizeError(err.Error())}
-	if pe, ok := err.(*provider.Error); ok {
-		result.Code, result.Message, result.Operation, result.Retryable = pe.Code, sanitizeError(pe.Message), pe.Operation, pe.Retryable
+	var pe *provider.Error
+	if errors.As(err, &pe) {
+		result.Code, result.Message, result.Operation, result.Retryable = safeAuditCode(pe.Code), sanitizeError(pe.Message), pe.Operation, pe.Retryable
+		result.ResourceID = pe.ResourceID
 	}
 	return result
-}
-
-func containsCapabilityError(messages []string, profile string, source model.Source) bool {
-	prefix := fmt.Sprintf("profile %q", profile)
-	for _, message := range messages {
-		if strings.Contains(message, prefix) && strings.Contains(message, string(source)) {
-			return true
-		}
-	}
-	return false
 }
 
 func sanitizeError(message string) string {
@@ -556,140 +490,21 @@ func sanitizeError(message string) string {
 	return message
 }
 
-func aggregateRows(rows []map[string]any, aggregates []dsl.Aggregate, groupBy []string) []map[string]any {
-	type accumulator struct {
-		row         map[string]any
-		count       map[string]int
-		initialized map[string]bool
-	}
-	groups := map[string]*accumulator{}
-	for _, row := range rows {
-		keyParts := make([]string, len(groupBy))
-		groupValues := map[string]any{}
-		for i, field := range groupBy {
-			value, _ := dsl.ValueAt(row, field)
-			keyParts[i] = fmt.Sprint(value)
-			groupValues[field] = value
-		}
-		key := strings.Join(keyParts, "\x00")
-		acc := groups[key]
-		if acc == nil {
-			acc = &accumulator{row: groupValues, count: map[string]int{}, initialized: map[string]bool{}}
-			groups[key] = acc
-		}
-		for _, agg := range aggregates {
-			if agg.Function == "count" {
-				if agg.Field != "*" {
-					value, ok := dsl.ValueAt(row, agg.Field)
-					if !ok || value == nil {
-						continue
-					}
-				}
-				acc.count[agg.Alias]++
-				acc.row[agg.Alias] = acc.count[agg.Alias]
-				continue
-			}
-			value, ok := dsl.ValueAt(row, agg.Field)
-			if !ok {
-				continue
-			}
-			n, err := strconv.ParseFloat(fmt.Sprint(value), 64)
-			if err != nil {
-				continue
-			}
-			switch agg.Function {
-			case "sum", "avg":
-				current, _ := acc.row[agg.Alias].(float64)
-				acc.row[agg.Alias] = current + n
-				acc.count[agg.Alias]++
-			case "min":
-				current, _ := acc.row[agg.Alias].(float64)
-				if !acc.initialized[agg.Alias] || n < current {
-					acc.row[agg.Alias] = n
-				}
-				acc.initialized[agg.Alias] = true
-			case "max":
-				current, _ := acc.row[agg.Alias].(float64)
-				if !acc.initialized[agg.Alias] || n > current {
-					acc.row[agg.Alias] = n
-				}
-				acc.initialized[agg.Alias] = true
-			}
-		}
-	}
-	if len(rows) == 0 && len(groupBy) == 0 {
-		row := map[string]any{}
-		for _, agg := range aggregates {
-			if agg.Function == "count" {
-				row[agg.Alias] = 0
-			}
-		}
-		if len(row) > 0 {
-			return []map[string]any{row}
-		}
-	}
-	result := make([]map[string]any, 0, len(groups))
-	for _, acc := range groups {
-		for _, agg := range aggregates {
-			if agg.Function == "avg" && acc.count[agg.Alias] > 0 {
-				acc.row[agg.Alias] = acc.row[agg.Alias].(float64) / float64(acc.count[agg.Alias])
-			}
-		}
-		result = append(result, acc.row)
-	}
-	return result
-}
-
-func sortRows(rows []map[string]any, fields []dsl.SortField) {
-	if len(fields) == 0 {
-		return
-	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		for _, field := range fields {
-			a, _ := dsl.ValueAt(rows[i], field.Field)
-			b, _ := dsl.ValueAt(rows[j], field.Field)
-			comparison := compareSortValues(a, b)
-			if comparison == 0 {
-				continue
-			}
-			if field.Direction == "desc" {
-				return comparison > 0
-			}
-			return comparison < 0
-		}
-		return false
-	})
-}
-
-func compareSortValues(a, b any) int {
-	af, aerr := strconv.ParseFloat(fmt.Sprint(a), 64)
-	bf, berr := strconv.ParseFloat(fmt.Sprint(b), 64)
-	if aerr == nil && berr == nil {
-		switch {
-		case af < bf:
-			return -1
-		case af > bf:
-			return 1
-		default:
-			return 0
-		}
-	}
-	as, bs := fmt.Sprint(a), fmt.Sprint(b)
-	return strings.Compare(as, bs)
-}
-
 type attemptObserver func(attempt int, page provider.Page, err error, started time.Time)
 
-func readPageWithRetry(ctx context.Context, maxRequests int, read func() (provider.Page, error), observer attemptObserver) (provider.Page, int, error) {
+func readPageWithRetry(ctx context.Context, maxRequests, minReadRequests int, read func(requestBudget int) (provider.Page, error), observer attemptObserver) (provider.Page, int, error) {
 	if maxRequests < 1 {
 		maxRequests = 1
 	}
 	requests := 0
 	attempt := 0
 	for {
+		if err := ctx.Err(); err != nil {
+			return provider.Page{}, requests, err
+		}
 		attempt++
 		started := time.Now()
-		page, err := read()
+		page, err := read(maxRequests - requests)
 		if observer != nil {
 			observer(attempt, page, err, started)
 		}
@@ -698,13 +513,10 @@ func readPageWithRetry(ctx context.Context, maxRequests int, read func() (provid
 			return page, requests, nil
 		}
 		var providerErr *provider.Error
-		if !errors.As(err, &providerErr) || !providerErr.Retryable || requests >= maxRequests {
+		if !errors.As(err, &providerErr) || !providerErr.Retryable || requests+max(max(1, minReadRequests), page.Requests) > maxRequests {
 			return page, requests, err
 		}
-		delay := time.Duration(100*(1<<(requests-1))) * time.Millisecond
-		if delay > time.Second {
-			delay = time.Second
-		}
+		delay := min(time.Second, 100*time.Millisecond<<min(attempt-1, 4))
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -715,57 +527,6 @@ func readPageWithRetry(ctx context.Context, maxRequests int, read func() (provid
 	}
 }
 
-func projectRows(rows []map[string]any, fields []string) []map[string]any {
-	if len(fields) == 0 {
-		return rows
-	}
-	result := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		projected := map[string]any{}
-		for _, field := range fields {
-			if value, ok := dsl.ValueAt(row, field); ok {
-				projected[field] = value
-			}
-		}
-		result = append(result, projected)
-	}
-	return result
-}
-
-func inferColumns(rows []map[string]any, preferred []string) []string {
-	if len(preferred) > 0 {
-		return append([]string(nil), preferred...)
-	}
-	set := map[string]bool{}
-	var columns []string
-	for _, row := range rows {
-		for key := range row {
-			if !set[key] {
-				set[key] = true
-				columns = append(columns, key)
-			}
-		}
-	}
-	sort.Strings(columns)
-	return columns
-}
-
-func containsProvider(items []model.Provider, wanted model.Provider) bool {
-	for _, item := range items {
-		if item == wanted {
-			return true
-		}
-	}
-	return false
-}
-func containsString(items []string, wanted string) bool {
-	for _, item := range items {
-		if item == wanted {
-			return true
-		}
-	}
-	return false
-}
 func newID() string {
 	b := make([]byte, 12)
 	if _, err := rand.Read(b); err != nil {
@@ -775,17 +536,3 @@ func newID() string {
 }
 
 func NewCorrelationID() string { return newID() }
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}

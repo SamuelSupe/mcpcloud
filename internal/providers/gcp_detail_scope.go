@@ -11,17 +11,20 @@ import (
 
 // Detail APIs only return project identity. Resolve hierarchy before the read
 // when the profile grants access through a folder or organization instead.
-func (a *gcpAdapter) readScopedDetail(ctx context.Context, req provider.NativeRequest, read func(*gcpAdapter) (provider.Page, error)) (provider.Page, error) {
+func (a *gcpAdapter) readScopedDetail(ctx context.Context, req provider.NativeRequest, read func(*gcpAdapter, provider.NativeRequest) (provider.Page, error)) (provider.Page, error) {
 	if len(a.profile.Scopes.Projects) > 0 || strings.HasPrefix(a.profile.Options["asset_scope"], "projects/") {
-		return read(a)
+		return read(a, req)
 	}
 	allowed := a.configuredScopes()
 	if len(allowed) == 0 {
-		return read(a)
+		return read(a, req)
 	}
 	project, err := nativeIdentifier(req.Params, "project_id")
 	if err != nil || project == "" {
 		return provider.Page{}, &provider.Error{Code: "invalid_parameter", Operation: req.Operation, Message: "project_id is required for a scoped detail read"}
+	}
+	if req.RequestBudget == 1 {
+		return provider.Page{}, &provider.Error{Code: "query_budget_exceeded", Operation: req.Operation, Message: "project ancestry and the product read require at least two provider requests"}
 	}
 	client, err := a.httpClient(ctx)
 	if err != nil {
@@ -63,7 +66,10 @@ func (a *gcpAdapter) readScopedDetail(ctx context.Context, req provider.NativeRe
 	// or mutate the shared profile while concurrent reads are in flight.
 	scoped := *a
 	scoped.profile.Scopes.Projects = []string{project}
-	page, err := read(&scoped)
+	if req.RequestBudget > 0 {
+		req.RequestBudget--
+	}
+	page, err := read(&scoped, req)
 	page.Requests++
 	for _, row := range page.Rows {
 		scope := row["scope"].(map[string]any)

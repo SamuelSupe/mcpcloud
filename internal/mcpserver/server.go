@@ -14,13 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"mcpcloud/internal/buildinfo"
 	"mcpcloud/internal/cloudops"
 	"mcpcloud/internal/config"
 	"mcpcloud/internal/engine"
-	"mcpcloud/internal/model"
 	"mcpcloud/internal/probe"
 	"mcpcloud/internal/provider"
 )
@@ -69,10 +69,7 @@ func (s *Server) addTools() {
 		result, err := s.help(input)
 		return nil, result, err
 	})
-	mcp.AddTool(s.mcp, &mcp.Tool{Name: "cloud_query", Title: "Query cloud environments", Description: "Primary interface for normal discovery: run the read-only multi-cloud pipeline DSL or continue an opaque cursor; use cloud_explain first for new queries."}, func(ctx context.Context, _ *mcp.CallToolRequest, input cloudops.QueryInput) (*mcp.CallToolResult, model.QueryResult, error) {
-		result, err := s.operations.Query(ctx, input)
-		return nil, result, err
-	})
+	addRowTool(s.mcp, &mcp.Tool{Name: "cloud_query", Title: "Query cloud environments", Description: "Primary interface for normal discovery: run the read-only multi-cloud pipeline DSL or continue an opaque cursor; use cloud_explain first for new queries."}, s.operations.Query)
 	mcp.AddTool(s.mcp, &mcp.Tool{Name: "cloud_explain", Title: "Explain cloud query", Description: "Recommended before a new query: parse, validate, and plan the DSL without calling cloud APIs."}, func(ctx context.Context, _ *mcp.CallToolRequest, input cloudops.ExplainInput) (*mcp.CallToolResult, engine.ExplainResult, error) {
 		result, err := s.operations.Explain(input)
 		return nil, result, err
@@ -85,9 +82,38 @@ func (s *Server) addTools() {
 		result, err := s.operations.Profiles(ctx, input)
 		return nil, result, err
 	})
-	mcp.AddTool(s.mcp, &mcp.Tool{Name: "cloud_native_read", Title: "Run a registered cloud read", Description: "Use only when the DSL is insufficient: invoke one cloud_schema-registered typed read operation; arbitrary actions, URLs, and parameters are rejected."}, func(ctx context.Context, _ *mcp.CallToolRequest, input cloudops.NativeInput) (*mcp.CallToolResult, cloudops.NativeOutput, error) {
-		result, err := s.operations.NativeRead(ctx, input)
-		return nil, result, err
+	addRowTool(s.mcp, &mcp.Tool{Name: "cloud_native_read", Title: "Run a registered cloud read", Description: "Use only when the DSL is insufficient: invoke one cloud_schema-registered typed read operation; arbitrary actions, URLs, and parameters are rejected."}, s.operations.NativeRead)
+}
+
+// The SDK applies output defaults by decoding dynamic rows into float64 and
+// re-encoding them. Validate a copy and transmit the original JSON in both MCP representations.
+func addRowTool[In, Out any](server *mcp.Server, tool *mcp.Tool, read func(context.Context, In) (Out, error)) {
+	schema, err := jsonschema.For[Out](nil)
+	if err != nil {
+		panic(err)
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		panic(err)
+	}
+	tool.OutputSchema = schema
+	mcp.AddTool(server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		out, err := read(ctx, in)
+		if err != nil {
+			return nil, nil, err
+		}
+		raw, err := json.Marshal(out)
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshal tool output: %w", err)
+		}
+		var check any
+		if err := json.Unmarshal(raw, &check); err != nil {
+			return nil, nil, err
+		}
+		if err := resolved.Validate(check); err != nil {
+			return nil, nil, fmt.Errorf("validate tool output: %w", err)
+		}
+		return &mcp.CallToolResult{StructuredContent: json.RawMessage(raw), Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil, nil
 	})
 }
 

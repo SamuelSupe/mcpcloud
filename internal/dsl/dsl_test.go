@@ -340,3 +340,34 @@ func TestNativeFieldsRequireOptInAndSharedAllowlistAcrossStages(t *testing.T) {
 		t.Fatalf("Parse() rejected the documented AWS native.instance_type field: %v", err)
 	}
 }
+
+func TestQuotedTagKeyPreservesLiteralDots(t *testing.T) {
+	q, err := Parse(`resources | where tags["app.kubernetes.io/name"] == "checkout" | fields tags['app.kubernetes.io/name']`, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := map[string]any{"tags": map[string]any{"app.kubernetes.io/name": "checkout", "app": map[string]any{"kubernetes": map[string]any{"io/name": "other"}}}}
+	ok, err := q.Filter.Eval(row)
+	v, exists := ValueAt(row, q.Fields[0])
+	if err != nil || !ok || !exists || v != "checkout" {
+		t.Fatalf("filter=%v, err=%v, field=%v", ok, err, v)
+	}
+}
+
+func TestExplainedFilterPreservesWhereStagePrecedence(t *testing.T) {
+	q, err := Parse(`resources | where state == "ready" or kind == "disk" | where region == "east" | where name == "a" or name == "b"`, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := parseExpression(q.FilterText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []map[string]any{{"state": "ready", "region": "west", "name": "a"}, {"kind": "disk", "region": "east", "name": "b"}, {"region": "west", "name": "b"}} {
+		want, _ := q.Filter.Eval(row)
+		got, _ := replayed.Eval(row)
+		if got != want {
+			t.Fatalf("reported filter %q matched %v: got %t want %t", q.FilterText, row, got, want)
+		}
+	}
+}

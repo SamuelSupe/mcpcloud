@@ -12,7 +12,7 @@ import (
 type HelpInput struct {
 	Topic    string         `json:"topic,omitempty" jsonschema:"Help topic: quickstart, dsl, profiles, resources, iam, metrics, costs, native, pagination, errors, or security; omit to list topics"`
 	Provider model.Provider `json:"provider,omitempty" jsonschema:"Optional provider filter used in discovery steps and examples"`
-	Source   model.Source   `json:"source,omitempty" jsonschema:"Optional DSL source used in examples: resources, iam, metrics, or costs"`
+	Source   model.Source   `json:"source,omitempty" jsonschema:"Optional DSL source used in examples: resources, iam, metrics, costs, network_rules, storage_access, database_posture, or audit_posture"`
 }
 
 type HelpTopic struct {
@@ -119,11 +119,17 @@ func (s *Server) help(input HelpInput) (HelpOutput, error) {
 		}, nil
 	case "dsl":
 		return HelpOutput{
-			Topic: topic, Summary: "The DSL starts with resources, iam, metrics, or costs and applies a bounded pipeline.",
+			Topic: topic, Summary: "The DSL starts with resources, iam, metrics, costs, network_rules, storage_access, database_posture, or audit_posture and applies a bounded pipeline.",
 			Rules: []string{
-				"Supported stages are scope, where, range, step, include native, fields, summarize, sort, and limit.",
+				"Supported stages are scope, where, range, step, include native, include backups, include posture, fields, summarize, sort, and limit.",
 				"Joins, subqueries, unions, regular expressions, custom functions, provider-native query strings, and writes are unsupported.",
 				"Use include native before referencing an allow-listed native field.",
+				"Use network_rules to query configured security group and VPC firewall rules across all seven providers. Check field coverage and required permissions with cloud_schema.",
+				"Use storage_access to read object storage access evidence across all seven providers. Check storage fields and permissions with cloud_schema.",
+				"Use database_posture to read managed database endpoint, encryption, and backup configuration. Check field coverage with cloud_schema and per-row evidence before making a finding.",
+				"Use audit_posture to collect audit configuration and available delivery observations. Check attributes.evidence before inferring inheritance or delivery health.",
+				"Use resources | include posture to collect supported resource configuration and relationships. Check resource_posture in cloud_schema for fields, permissions and native operations.",
+				"Use database_posture | include backups to collect the last successful backup on supported databases. Check backup_query_permissions and per-row evidence before using the timestamp.",
 			},
 			Examples:      helpQueryExamples(query),
 			RelatedTopics: []string{"resources", "iam", "metrics", "costs"},
@@ -268,6 +274,14 @@ func helpQuery(source model.Source, profile string, cloud model.Provider) string
 		return "metrics" + scope + " | range last 6h | where metric == " + strconv.Quote(helpMetricSelector(cloud)) + " | step 5m | summarize avg(value) by provider, profile, region | limit 100"
 	case model.SourceCosts:
 		return "costs" + scope + " | range last 168h | summarize sum(amount) by provider, currency, service | sort provider asc, currency asc | limit 100"
+	case model.SourceNetworkRules:
+		return "network_rules" + scope + " | where attributes.direction == \"ingress\" | fields id, region, attributes.group_id, attributes.peer_cidr, attributes.protocol, attributes.port_from, attributes.port_to | limit 20"
+	case model.SourceStorageAccess:
+		return "storage_access" + scope + " | fields id, kind, attributes.public_access_blocked, attributes.evidence | limit 20"
+	case model.SourceDatabasePosture:
+		return "database_posture" + scope + " | fields id, region, attributes.posture, attributes.evidence | limit 20"
+	case model.SourceAuditPosture:
+		return "audit_posture" + scope + " | fields id, region, attributes.posture, attributes.evidence | limit 20"
 	default:
 		filter := "domain == \"compute\" and kind == \"instance\""
 		if cloud != "" {

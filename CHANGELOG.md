@@ -1,6 +1,55 @@
 # Changelog
 
-## Unreleased
+## [v0.4.0](docs/releases/v0.4.0.md) — 2026-12-04
+
+- 修复 DSL 大整数筛选与排序、数值分组和费用聚合的精度问题。排序复用首个排序字段的值，CLI 与 MCP 保留相同的 JSON 数值。
+- 修复 `explain` 展示多个 `where` 阶段时的布尔运算优先级。
+
+- 修复 GCP 同号项目、文件夹和组织的作用域匹配，并按云限制 DSL 可见的原生字段。带过滤条件的查询达到行数上限后可提前结束翻页与详情读取，扫描统计包含被作用域过滤的库存行。
+- 带 Provider 过滤的 `profiles` 仅检查所选云的配置就绪状态。
+
+- 修正区域过滤与分页上限、并发目标的结果顺序、带点标签键和分组计数。全部目标读取失败时返回 `failed`，完整读取最后一页且恰好用尽预算时正确报告覆盖情况。
+- 可由库存条件排除的资源会跳过姿态或备份详情请求。修正 MCP 的默认页大小、批量读取的重试退避，以及 CLI 遇到无法编码的云结果时的 JSON 错误输出。
+- AWS、GCP、Azure 和华为云的虚机详情增加对返回身份或归属的校验。GCP 文件夹和组织作用域的详情读取会为层级验证预留请求预算。
+
+- AWS 已有网络路径分析可按引用复核当前回程路由、ELBv2 状态和分页监听器。IAM 主体权限模拟支持来源 IP、传输协议和请求时间。
+- GCS 对象读取支持复核公开访问阻断、对象 ACL、桶和托管文件夹 IAM，并可选读取项目及已授权上级的 IAM Deny，支持按桶的有效标签求值 Deny 条件，并可复核上级角色是否授予对象读取。OBS 和 COS 支持按对象、来源 IP 和协议复核桶策略与 ACL。
+- GCP 可按指定资源分页列出可测试的权限。Azure 可检查上级管理组诊断设置、定位已知工作区事件，并观测订阅诊断设置指向的默认或具名 Event Hub 入站消息，华为 CTS 可复核 LTS 日志流的关键词命中，腾讯 CloudAudit 可按日观测 CLS 记录数和 CKafka 主题生产消息数。
+- Azure 新增资源提供程序操作目录、指定资源继承的角色与拒绝分配，以及 PostgreSQL 按数据库和角色 OID 的客户端会话采样。
+- 火山引擎 EBS 直接读取云盘和快照的加密字段，按账号、地域和密钥环核实密钥归属。VKE 区分缺失与显式为空的公网端点 IPv4 来源列表。
+- 阿里云 Resource Center 库存请求显式使用 HTTPS。
+- 华为 RDS 通过实例参数历史和 HBA 修改历史核对配置是否已应用，并保留历史缺失或权限不足时的配置证据。
+- Kubernetes 控制面新增 ACK 端点监听器与来源规则、CCE 当前控制面安全组规则，以及 ACK、CCE、TKE 的 Secrets 密钥归属复核。AKS 集群 DSL 汇总审计诊断设置，GKE 提供 Admin Activity 开关和按项目复核 Kubernetes Data Access 配置的入口。
+
+- 新增 GCP 指定资源的 IAM 权限复核、华为云 IAM V5 策略版本和服务权限目录，以及腾讯 CAM 和火山引擎 IAM 角色绑定与策略语句读取。
+- 新增 Azure Blob、华为 OBS 和腾讯 COS 的审计归档元数据观测、华为 PostgreSQL HBA 配置求值、Azure PostgreSQL 登录方式开关、ACK API Server 审计配置及火山引擎 CloudControl 加密字段定义查询。
+- 增补指定来源的 S3 桶策略和 Azure PostgreSQL 配置求值、Azure 访问权限分页和 Activity Log 观测、EKS／GKE 控制面加密归属、AWS 既有分析的正反向资源以及火山引擎 CloudControl 云盘和快照加密取证。
+
+- 按指定公网 IPv4 复核 Azure Blob 匿名读取和 Cloud SQL 直连明文配置，缺少必要证据时保留未知。
+- 新增阿里云 RAM 角色策略绑定与版本语句读取，以及 AWS 成员账号可见的组织 CloudTrail 配置。
+
+- 新增七云 `audit_posture` 批量查询，分别报告审计配置、可用的投递状态及继承证据。
+- 增补 Azure Blob 公网端点与 Data Lake 路径 ACL、华为云 OBS 对象及继承 ACL、腾讯云 COS 父目录 ACL，以及火山引擎 TOS 匿名读取策略求值。
+- 增补三云块存储密钥归属、AKS 控制面审计和密钥配置，以及 VKE 公网来源范围和审计目的地。
+- 新增阿里云 PostgreSQL 按来源求值的 HBA 规则、华为云 RDS TLS 参数、AWS IAM 策略模拟、GCP 预定义角色和项目权限复核，以及 AWS 和 GCP 既有可达性分析结果读取。
+- 增补 CSPM 取证，覆盖 AWS RDS 集群 TLS 和子网 ACL、阿里云 PostgreSQL 运行中 HBA、OSS／COS／TOS 单对象 ACL、GCP 审计继承与自定义角色、华为云 EVS 标准快照与 CCE 加密模式、腾讯云 TKE 端点来源 ACL。
+- 扩充资源和 IAM 批量取证，新增四云磁盘与快照详情、AWS 网卡与子网路由关联、AWS RDS TLS 参数组状态，以及 AWS 和 Azure IAM 详情。
+- 新增 AWS S3 和 GCP 单对象 ACL 复核，以及 GCP 父层直接审计配置读取。Schema 增加原生字段、权限和证据状态说明。
+- 阿里云 ACK 使用 `private_dns_zone_enabled` 报告 PrivateZone，并提供 Ingress 负载均衡关联。
+
+- `query` 和 `native-read` 返回版本化 JSON。参数、配置和执行错误携带错误码、可重试标记、已知范围和请求 ID，查询部分结果保留已有行与目标级错误。
+- 新增七云 `network_rules` DSL 和服务原生复核。阿里云、腾讯云和火山引擎逐组采集时会保留已取证的规则，并报告受影响的安全组 ID、部分状态与覆盖情况。
+- 新增 Azure Blob Storage 和 GCP Cloud Storage 的 `storage_access` DSL 与原生复核，分别报告 ACL、IAM 公开授权和适用的上级阻断。
+- `storage_access` 支持 AWS S3 通用桶和区域访问点，提供桶 ACL、策略公开状态、账户与资源级公开访问阻断和原生复核。
+- `storage_access` 支持阿里云 OSS 桶 ACL、策略公开状态和账户级与桶级公开访问阻断，并提供单桶原生复核。
+- 阿里云 OSS 单对象复核支持按来源 IP、传输协议及 VPC 合并桶策略、继承 ACL 和公开访问阻断，并区分明确拒绝、配置允许与证据不足。
+- 火山引擎 TOS 单对象复核支持合并桶策略和对象 ACL。按请求提供公网条件可判定 `NetPlane` 策略，公开访问阻断状态保留为未采集。
+- `storage_access` 与原生复核扩展到华为云 OBS、腾讯云 COS 和火山引擎 TOS。COS、TOS 输出分语句的策略证据，OBS 输出桶级公开访问阻断。
+- `database_posture` 通过产品 API 读取 AWS RDS、GCP Cloud SQL、Azure PostgreSQL Flexible Server 和华为云 RDS。按云提供公网、TLS、静态加密和备份配置，并报告字段级采集状态。
+- `database_posture | include backups` 可查询 AWS Backup 恢复点、Cloud SQL 标准备份、Azure PostgreSQL Flexible Server 和华为云 RDS 最近一次成功备份的完成时间。Cloud SQL 增强备份单独输出计划的一致性时间。分页中断时保留实例行并报告证据缺口。
+- `resources | include posture` 扩展集群、虚机、AWS、Azure、GCP 磁盘与快照以及托管数据库配置。字段、权限和原生操作通过 `schema` 发现。
+- 新增七云原生审计配置，以及 AWS IAM 凭证报告和信任关系、Azure 角色分配与权限定义、管控数据库安全配置和 GCP 区域防火墙策略读取。
+- AWS Resource Explorer 达到上游 1,000 条上限时，保留已读取的行并标记受影响范围。修正 GCP Cloud SQL TLS 模式和 Azure AKS 私有集群公共 FQDN 的判定。
 
 ## [v0.3.0](docs/releases/v0.3.0.md)
 

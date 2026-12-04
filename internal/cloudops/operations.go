@@ -58,27 +58,31 @@ type NativeInput struct {
 }
 
 type SchemaOutput struct {
-	Providers        []model.Provider      `json:"providers"`
-	Sources          []model.Source        `json:"sources"`
-	Domains          []string              `json:"domains"`
-	ResourceKinds    []string              `json:"resource_kinds"`
-	Fields           []string              `json:"fields"`
-	NativeFields     map[string][]string   `json:"native_fields"`
-	Operators        []string              `json:"operators"`
-	Stages           []string              `json:"stages"`
-	CapabilityMatrix []provider.Capability `json:"capability_matrix"`
-	Capabilities     []provider.Capability `json:"profile_capabilities"`
-	Operations       []provider.Operation  `json:"operations"`
+	Providers        []model.Provider                                  `json:"providers"`
+	Sources          []model.Source                                    `json:"sources"`
+	Domains          []string                                          `json:"domains"`
+	ResourceKinds    []string                                          `json:"resource_kinds"`
+	Fields           []string                                          `json:"fields"`
+	NativeFields     map[string][]string                               `json:"native_fields"`
+	Operators        []string                                          `json:"operators"`
+	Stages           []string                                          `json:"stages"`
+	CapabilityMatrix []provider.Capability                             `json:"capability_matrix"`
+	Capabilities     []provider.Capability                             `json:"profile_capabilities"`
+	Operations       []provider.Operation                              `json:"operations"`
+	ResourcePosture  map[model.Provider][]provider.ResourcePostureSpec `json:"resource_posture,omitempty"`
+	EvidenceStates   map[string]string                                 `json:"evidence_states"`
 }
 type ProfilesOutput struct {
 	Profiles []model.ProfileStatus `json:"profiles"`
 }
 type NativeOutput struct {
-	RequestID  string           `json:"request_id"`
-	Rows       []map[string]any `json:"rows"`
-	NextCursor string           `json:"next_cursor,omitempty"`
-	Scanned    int              `json:"scanned"`
-	Requests   int              `json:"requests"`
+	RequestID  string            `json:"request_id"`
+	Rows       []map[string]any  `json:"rows"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+	Scanned    int               `json:"scanned"`
+	Requests   int               `json:"requests"`
+	Provider   model.Provider    `json:"-"`
+	Incomplete *model.QueryError `json:"incomplete,omitempty"`
 }
 
 func (s *Operations) Query(ctx context.Context, input QueryInput) (model.QueryResult, error) {
@@ -124,21 +128,25 @@ func (s *Operations) Query(ctx context.Context, input QueryInput) (model.QueryRe
 	return s.executeQuery(ctx, query, timeout, input.PageSize, false)
 }
 
-func (s *Operations) QueryAll(ctx context.Context, input string, timeout time.Duration) (model.QueryResult, error) {
+func (s *Operations) QueryAll(ctx context.Context, input string, timeout time.Duration) (model.QueryResult, dsl.Scope, error) {
 	if len(input) > MaxDSLBytes {
-		return model.QueryResult{}, fmt.Errorf("query exceeds the allowed size")
+		return model.QueryResult{}, dsl.Scope{}, &engine.RequestError{Code: "invalid_query", Message: "query exceeds the allowed size"}
 	}
 	query, err := s.engine.Parse(input)
 	if err != nil {
-		return model.QueryResult{}, err
+		return model.QueryResult{}, dsl.Scope{}, &engine.RequestError{Code: "invalid_query", Message: err.Error()}
 	}
 	if timeout == 0 {
 		timeout = s.limits.DefaultTimeout
 	}
 	if timeout < 0 || timeout > s.limits.MaxTimeout {
-		return model.QueryResult{}, fmt.Errorf("--timeout must be positive and at most %s", s.limits.MaxTimeout)
+		return model.QueryResult{}, query.Scope, &engine.RequestError{Code: "invalid_timeout", Message: fmt.Sprintf("--timeout must be positive and at most %s", s.limits.MaxTimeout)}
 	}
-	return s.executeQuery(ctx, query, timeout, 0, true)
+	result, err := s.executeQuery(ctx, query, timeout, 0, true)
+	if len(query.Scope.Profiles) == 0 {
+		query.Scope.Profiles = result.TargetProfiles
+	}
+	return result, query.Scope, err
 }
 
 func (s *Operations) executeQuery(ctx context.Context, query dsl.Query, timeout time.Duration, pageSize int, all bool) (model.QueryResult, error) {
@@ -175,10 +183,6 @@ func (s *Operations) Schema(input SchemaInput) (SchemaOutput, error) {
 	if len(input.Kind) > 256 {
 		return SchemaOutput{}, fmt.Errorf("kind exceeds the allowed size")
 	}
-	matrix := provider.BaselineCapabilities()
-	capabilities := s.registry.Capabilities()
-	operations := s.registry.Operations()
-	native := nativeFields()
 	if input.Source != "" && !slices.Contains(model.Sources, input.Source) {
 		return SchemaOutput{}, fmt.Errorf("unsupported source %q", input.Source)
 	}
@@ -188,44 +192,47 @@ func (s *Operations) Schema(input SchemaInput) (SchemaOutput, error) {
 	if input.Kind != "" && !slices.Contains(provider.CoreKinds, input.Kind) {
 		return SchemaOutput{}, fmt.Errorf("unsupported kind %q", input.Kind)
 	}
-	capabilities = slices.DeleteFunc(capabilities, func(capability provider.Capability) bool {
-		if input.Source != "" && capability.Source != input.Source {
-			return true
-		}
-		if input.Provider != "" && capability.Provider != input.Provider {
-			return true
-		}
-		return input.Kind != "" && !slices.Contains(capability.Kinds, input.Kind)
-	})
-	matrix = slices.DeleteFunc(matrix, func(capability provider.Capability) bool {
-		if input.Source != "" && capability.Source != input.Source {
-			return true
-		}
-		if input.Provider != "" && capability.Provider != input.Provider {
-			return true
-		}
-		return input.Kind != "" && !slices.Contains(capability.Kinds, input.Kind)
-	})
+	omit := func(c provider.Capability) bool {
+		return (input.Provider != "" && c.Provider != input.Provider) ||
+			(input.Source != "" && c.Source != input.Source) ||
+			(input.Kind != "" && !slices.Contains(c.Kinds, input.Kind))
+	}
+	matrix := slices.DeleteFunc(provider.BaselineCapabilities(), omit)
+	capabilities := slices.DeleteFunc(s.registry.Capabilities(), omit)
+	operations := s.registry.Operations()
 	if input.Provider != "" {
-		operations = slices.DeleteFunc(operations, func(operation provider.Operation) bool { return operation.Provider != input.Provider })
-		for name := range native {
-			if name != string(input.Provider) {
-				delete(native, name)
+		operations = slices.DeleteFunc(operations, func(op provider.Operation) bool { return op.Provider != input.Provider })
+	}
+	posture := map[model.Provider][]provider.ResourcePostureSpec{}
+	if input.Source == "" || input.Source == model.SourceResources || input.Source == model.SourceIAM {
+		for _, cloud := range model.Providers {
+			if input.Provider != "" && input.Provider != cloud {
+				continue
+			}
+			for _, spec := range provider.ResourcePostureCoverage(cloud) {
+				if (input.Source == "" || input.Source == spec.Source) && (input.Kind == "" || input.Kind == spec.Kind) {
+					posture[cloud] = append(posture[cloud], spec)
+				}
 			}
 		}
 	}
-	return SchemaOutput{Providers: model.Providers, Sources: model.Sources, Domains: provider.CoreDomains, ResourceKinds: provider.CoreKinds, Fields: commonFields(), NativeFields: native, Operators: []string{"==", "!=", ">", ">=", "<", "<=", "in", "contains", "starts_with", "ends_with", "exists", "and", "or", "not"}, Stages: []string{"scope", "where", "range", "step", "include native", "fields", "summarize", "sort", "limit"}, CapabilityMatrix: matrix, Capabilities: capabilities, Operations: operations}, nil
+	return SchemaOutput{Providers: model.Providers, Sources: model.Sources, Domains: provider.CoreDomains, ResourceKinds: provider.CoreKinds, Fields: commonFields(), NativeFields: nativeFields(input.Provider), Operators: []string{"==", "!=", ">", ">=", "<", "<=", "in", "contains", "starts_with", "ends_with", "exists", "and", "or", "not"}, Stages: []string{"scope", "where", "range", "step", "include native", "include backups", "include posture", "fields", "summarize", "sort", "limit"}, CapabilityMatrix: matrix, Capabilities: capabilities, Operations: operations, ResourcePosture: posture, EvidenceStates: map[string]string{
+		"collected":                    "Provider evidence established the reported value, including false, zero or an empty collection.",
+		"not_configured":               "The provider explicitly reported no configuration at the requested scope.",
+		"not_applicable":               "The setting does not apply to the observed resource or mode.",
+		"not_collected":                "This read did not collect evidence for the setting.",
+		"unavailable":                  "The read could not establish the value.",
+		"permission_denied":            "Authorization prevented the read.",
+		"no_successful_backup":         "The fully enumerated backup source contained no qualifying successful backup.",
+		"no_successful_backup_in_plan": "The fully enumerated plan associations contained no successful backup consistency timestamp.",
+	}}, nil
 }
 
 func (s *Operations) Profiles(ctx context.Context, input ProfilesInput) (ProfilesOutput, error) {
 	if input.Provider != "" && !slices.Contains(model.Providers, input.Provider) {
 		return ProfilesOutput{}, fmt.Errorf("unsupported provider %q", input.Provider)
 	}
-	statuses := s.registry.Statuses(ctx)
-	if input.Provider != "" {
-		statuses = slices.DeleteFunc(statuses, func(status model.ProfileStatus) bool { return status.Provider != input.Provider })
-	}
-	return ProfilesOutput{Profiles: statuses}, nil
+	return ProfilesOutput{Profiles: s.registry.Statuses(ctx, input.Provider)}, nil
 }
 
 func (input NativeInput) Validate() error {
@@ -249,21 +256,32 @@ func (s *Operations) NativeRead(ctx context.Context, input NativeInput) (NativeO
 	defer cancel()
 	started := time.Now()
 	requestID := engine.NewCorrelationID()
+	output := NativeOutput{RequestID: requestID}
+	if adapter, ok := s.registry.Get(input.Profile); ok {
+		output.Provider = adapter.Provider()
+	}
 	page, err := s.engine.NativeReadWithID(nativeCtx, requestID, input.Profile, provider.NativeRequest{Operation: input.Operation, Region: input.Region, Params: input.Params, PageToken: input.Cursor, Limit: input.PageSize})
 	status := "ok"
 	if err != nil {
 		status = "failed"
 		s.logger.Info("cloud native read", slog.String("request_id", requestID), slog.String("profile", input.Profile), slog.String("operation", input.Operation), slog.String("status", status), slog.Int("rows", 0), slog.Duration("duration", time.Since(started)))
-		return NativeOutput{RequestID: requestID}, err
+		return output, err
+	}
+	if issue := page.Incomplete; issue != nil {
+		status = "partial"
+		output.Incomplete = &model.QueryError{Provider: output.Provider, Profile: input.Profile, Region: input.Region, Operation: input.Operation, ResourceID: issue.ResourceID, Code: issue.Code, Message: issue.Message, Retryable: issue.Retryable}
 	}
 	s.logger.Info("cloud native read", slog.String("request_id", requestID), slog.String("profile", input.Profile), slog.String("operation", input.Operation), slog.String("status", status), slog.Int("rows", len(page.Rows)), slog.Duration("duration", time.Since(started)))
-	return NativeOutput{RequestID: requestID, Rows: page.Rows, NextCursor: page.NextToken, Scanned: page.Scanned, Requests: page.Requests}, nil
+	output.Rows, output.NextCursor, output.Scanned, output.Requests = page.Rows, page.NextToken, page.Scanned, page.Requests
+	return output, nil
 }
 
-func nativeFields() map[string][]string {
+func nativeFields(selected model.Provider) map[string][]string {
 	result := make(map[string][]string, len(model.NativeFields))
 	for cloud, fields := range model.NativeFields {
-		result[string(cloud)] = append([]string(nil), fields...)
+		if selected == "" || cloud == selected {
+			result[string(cloud)] = slices.Clone(fields)
+		}
 	}
 	return result
 }

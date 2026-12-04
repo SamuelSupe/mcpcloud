@@ -43,6 +43,9 @@ func (a *awsAdapter) describeInstance(ctx context.Context, request provider.Nati
 	for _, reservation := range output.Reservations {
 		for _, instance := range reservation.Instances {
 			if awsbase.ToString(instance.InstanceId) == instanceID {
+				if owner := awsbase.ToString(reservation.OwnerId); owner != "" && owner != account {
+					return provider.Page{Requests: 1}, &provider.Error{Code: "scope_not_allowed", Operation: spec.operation, Message: "EC2 returned an instance outside the configured account"}
+				}
 				return provider.Page{Rows: []map[string]any{a.awsInstanceDetailRow(instance, region, account)}, Scanned: 1, Requests: 1}, nil
 			}
 		}

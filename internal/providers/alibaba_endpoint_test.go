@@ -10,6 +10,9 @@ import (
 
 func TestAlibabaResourceCenterUsesGlobalEndpoint(t *testing.T) {
 	request := newAlibabaSearchResourcesRequest()
+	if request.GetScheme() != "https" {
+		t.Fatalf("signed Resource Center requests must use HTTPS, got %q", request.GetScheme())
+	}
 	if got, want := request.GetDomain(), "resourcecenter.aliyuncs.com"; got != want {
 		t.Fatalf("Resource Center domain = %q, want %q", got, want)
 	}

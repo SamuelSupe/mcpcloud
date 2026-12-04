@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,16 +25,17 @@ import (
 )
 
 type mcpTestAdapter struct {
-	profile     string
-	provider    model.Provider
-	rows        []map[string]any
-	operations  []provider.Operation
-	status      model.ProfileStatus
-	nativePage  provider.Page
-	queryCalls  int
-	nativeCalls int
-	lastNative  provider.NativeRequest
-	mu          sync.Mutex
+	profile        string
+	provider       model.Provider
+	rows           []map[string]any
+	operations     []provider.Operation
+	status         model.ProfileStatus
+	nativePage     provider.Page
+	queryCalls     int
+	nativeCalls    int
+	readinessCalls atomic.Int32
+	lastNative     provider.NativeRequest
+	mu             sync.Mutex
 }
 
 func (a *mcpTestAdapter) Provider() model.Provider { return a.provider }
@@ -50,6 +52,7 @@ func (a *mcpTestAdapter) Capabilities() []provider.Capability {
 }
 func (a *mcpTestAdapter) Operations() []provider.Operation { return a.operations }
 func (a *mcpTestAdapter) Readiness(context.Context) model.ProfileStatus {
+	a.readinessCalls.Add(1)
 	if a.status.Name == "" {
 		return model.ProfileStatus{Name: a.profile, Provider: a.provider, Ready: true, Status: "ready", Scopes: map[string]any{"accounts": []string{"account-1"}}}
 	}
@@ -515,7 +518,7 @@ func TestCloudExplainDoesNotCallProviderQuery(t *testing.T) {
 }
 
 func TestCloudProfilesAndSchemaExposeMetadataWithoutCredentialValues(t *testing.T) {
-	server, _, _ := newMCPTestServer(t)
+	server, aws, gcp := newMCPTestServer(t)
 	session, ctx := connectMCP(t, server)
 
 	profilesResult, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -524,6 +527,9 @@ func TestCloudProfilesAndSchemaExposeMetadataWithoutCredentialValues(t *testing.
 	})
 	if err != nil || profilesResult.IsError {
 		t.Fatalf("cloud_profiles result = (%#v, %v), want success", profilesResult, err)
+	}
+	if aws.readinessCalls.Load() != 1 || gcp.readinessCalls.Load() != 0 {
+		t.Fatalf("filtered readiness calls: AWS=%d GCP=%d", aws.readinessCalls.Load(), gcp.readinessCalls.Load())
 	}
 	profiles := decodeStructured[cloudops.ProfilesOutput](t, profilesResult)
 	if len(profiles.Profiles) != 1 || profiles.Profiles[0].Name != "aws-prod" || profiles.Profiles[0].Provider != model.ProviderAWS {
@@ -882,5 +888,28 @@ func TestCloudNativeReadUsesAllowlistAndRejectsArbitraryOperationOrURL(t *testin
 	aws.mu.Unlock()
 	if nativeCalls != 1 {
 		t.Fatalf("provider native calls after invalid parameters = %d, want 1", nativeCalls)
+	}
+}
+
+func TestRowToolsPreserveExactJSONNumbers(t *testing.T) {
+	server, aws, _ := newMCPTestServer(t)
+	const amount = "9007199254740993.125"
+	aws.rows = []map[string]any{{"attributes": map[string]any{"amount": json.Number(amount)}}}
+	aws.nativePage.Rows = aws.rows
+	session, ctx := connectMCP(t, server)
+	for name, args := range map[string]map[string]any{
+		"cloud_query":       {"query": `resources | scope profile in ("aws-prod") | fields attributes`},
+		"cloud_native_read": {"profile": "aws-prod", "operation": "aws.inventory.search"},
+	} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil || result.IsError {
+			t.Fatalf("%s: %v, %v", name, result, err)
+		}
+		var wire struct {
+			Rows []struct{ Attributes map[string]json.Number }
+		}
+		if err := json.Unmarshal([]byte(resultText(result)), &wire); err != nil || len(wire.Rows) != 1 || wire.Rows[0].Attributes["amount"].String() != amount {
+			t.Fatalf("%s: %s", name, resultText(result))
+		}
 	}
 }

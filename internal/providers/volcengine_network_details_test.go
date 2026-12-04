@@ -89,7 +89,7 @@ func TestVolcengineNATRowsExcludeAddressAndPortSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	for _, forbidden := range []string{"203.0.113.10", "10.0.0.0/8", "10.0.0.10", "8443", "source_cidr", "external_ip", "internal_ip"} {
+	for _, forbidden := range []string{"203.0.113.10", "10.0.0.0/8", "10.0.0.10", `"443"`, `"8443"`, "source_cidr", "external_ip", "internal_ip", "external_port", "internal_port"} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("normalized NAT rows leaked %q: %s", forbidden, text)
 		}

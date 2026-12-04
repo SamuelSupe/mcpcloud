@@ -2,10 +2,6 @@ package providers
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -38,8 +34,10 @@ type azureVMDetailResponse struct {
 				Version   string `json:"version"`
 			} `json:"imageReference"`
 			OSDisk struct {
-				OSType string `json:"osType"`
+				OSType      string              `json:"osType"`
+				ManagedDisk struct{ ID string } `json:"managedDisk"`
 			} `json:"osDisk"`
+			DataDisks []struct{ ManagedDisk struct{ ID string } } `json:"dataDisks"`
 		} `json:"storageProfile"`
 		NetworkProfile struct {
 			NetworkInterfaces []struct {
@@ -78,27 +76,16 @@ func (a *azureAdapter) getVirtualMachineDetail(ctx context.Context, request prov
 		return provider.Page{}, attributeInstanceDetailError(err, spec.operation)
 	}
 	endpoint := "https://management.azure.com/subscriptions/" + url.PathEscape(subscription) + "/resourceGroups/" + url.PathEscape(resourceGroup) + "/providers/Microsoft.Compute/virtualMachines/" + url.PathEscape(name) + "?api-version=2024-03-01"
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return provider.Page{}, &provider.Error{Code: "invalid_request", Operation: spec.operation, Message: err.Error()}
-	}
-	httpRequest.Header.Set("Authorization", "Bearer "+token)
-	response, err := http.DefaultClient.Do(httpRequest)
-	if err != nil {
-		return provider.Page{}, &provider.Error{Code: "azure_api_error", Operation: spec.operation, Message: err.Error(), Retryable: true}
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(response.Body, 512))
-		code := "azure_api_error"
-		if response.StatusCode == http.StatusNotFound {
-			code = "not_found"
-		}
-		return provider.Page{}, &provider.Error{Code: code, Operation: spec.operation, Message: fmt.Sprintf("HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(body))), Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
-	}
 	var detail azureVMDetailResponse
-	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&detail); err != nil {
-		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: spec.operation, Message: err.Error()}
+	if err := azureDetailGET(ctx, endpoint, token, spec.operation, &detail); err != nil {
+		return provider.Page{Requests: 1}, err
+	}
+	id := "/subscriptions/" + subscription + "/resourceGroups/" + resourceGroup + "/providers/Microsoft.Compute/virtualMachines/" + name
+	if !strings.EqualFold(detail.ID, id) || !strings.EqualFold(detail.Name, name) {
+		return provider.Page{Requests: 1}, &provider.Error{Code: "invalid_provider_response", Operation: spec.operation, Message: "Azure returned an unexpected virtual machine identity"}
+	}
+	if _, err := verifyAzureResourceRegion(detail.Location, request.Region, a.profile.Regions, spec.operation); err != nil {
+		return provider.Page{Requests: 1}, err
 	}
 	return provider.Page{Rows: []map[string]any{a.azureVMDetailRow(detail, subscription, resourceGroup)}, Scanned: 1, Requests: 1}, nil
 }
@@ -140,6 +127,11 @@ func (a *azureAdapter) azureVMDetailRow(detail azureVMDetailResponse, subscripti
 	attributes["billing_mode"] = detail.Properties.Priority
 	attributes["eviction_policy"] = detail.Properties.EvictionPolicy
 	setRelated(row, "network_interface_ids", networkInterfaces)
+	volumes := []string{detail.Properties.StorageProfile.OSDisk.ManagedDisk.ID}
+	for _, disk := range detail.Properties.StorageProfile.DataDisks {
+		volumes = append(volumes, disk.ManagedDisk.ID)
+	}
+	setRelated(row, "volume_ids", volumes)
 	row["native"].(map[string]any)["instance_type"] = detail.Properties.HardwareProfile.VMSize
 	return row
 }

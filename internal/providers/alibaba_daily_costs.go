@@ -140,7 +140,11 @@ func (a *alibabaAdapter) alibabaDailyPage(response *bssopenapi.QueryInstanceBill
 			service = item.ProductCode
 		}
 		id := fmt.Sprintf("%s:%s:%d:%d", day.Format("2006-01-02"), account, page, i)
-		row := costRow(model.ProviderAlibaba, a.name, id, item.BillingDate, account, service, region, item.PretaxAmount, currency)
+		amount, err := parseAmount(strconv.FormatFloat(item.PretaxAmount, 'g', -1, 64))
+		if err != nil {
+			return bad(err.Error())
+		}
+		row := costRow(model.ProviderAlibaba, a.name, id, item.BillingDate, account, service, region, amount, currency)
 		native := row["native"].(map[string]any)
 		native["product_code"] = item.ProductCode
 		native["billing_region"] = item.Region

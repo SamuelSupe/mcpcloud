@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestAlibabaDailyCostsRequestsAndScope(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if calls != 1 || len(p.Rows) != 1 || p.Rows[0]["region"] != "cn-shanghai" || p.Rows[0]["amount"] != 1.25 {
+	if calls != 1 || len(p.Rows) != 1 || p.Rows[0]["region"] != "cn-shanghai" || p.Rows[0]["amount"] != json.Number("1.25") {
 		t.Fatalf("page=%+v", p)
 	}
 	c, _ := decodePeriodCursor(p.NextToken)
@@ -79,7 +80,7 @@ func TestAlibabaDailyCostsBoundaries(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(p.Rows) != 2 || p.Rows[0]["amount"] == 1.25 || p.Rows[0]["amount"] != 3.0 {
+	if len(p.Rows) != 2 || p.Rows[0]["amount"] == json.Number("1.25") || p.Rows[0]["amount"] != json.Number("3") {
 		t.Fatalf("second local slice=%+v", p.Rows)
 	}
 	r.Data.PageNum = 2

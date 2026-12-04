@@ -34,7 +34,7 @@ func TestVolcengineCostsRequestDailyBillsAndNormalizeRegions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Rows) != 1 || page.Rows[0]["region"] != "cn-shanghai" || page.Rows[0]["amount"] != 12.5 || page.Rows[0]["date"] != "2026-09-05" {
+	if len(page.Rows) != 1 || page.Rows[0]["region"] != "cn-shanghai" || page.Rows[0]["amount"] != json.Number("12.5") || page.Rows[0]["date"] != "2026-09-05" {
 		t.Fatalf("wrong normalized bill: %+v", page)
 	}
 	cursor, err := decodePeriodCursor(page.NextToken)

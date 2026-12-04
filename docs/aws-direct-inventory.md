@@ -5,6 +5,8 @@ Use `cloud_native_read` with profile, exact region, operation, empty params, and
 | Operations | Native page size |
 | --- | --- |
 | `aws.ec2.describe_instances`, `describe_volumes`, `describe_vpcs`, `describe_subnets`, `describe_security_groups`, `describe_nat_gateways` (all with `aws.ec2.` prefix) | 5–1000 |
+| `aws.ec2.describe_security_group_rules` | 5–1000 · one normalized rule per row |
+| `aws.ec2.describe_route_tables`, `aws.ec2.describe_network_interfaces` with exact `params.vpc_id` | 5–1000 |
 | `aws.ec2.describe_addresses` | Unpaginated; returns all addresses; cursor rejected |
 | `aws.rds.describe_db_instances` | 20–100 |
 | `aws.eks.list_clusters` | 1–100 |
@@ -15,9 +17,13 @@ Use `cloud_native_read` with profile, exact region, operation, empty params, and
 
 The server's configured maximum page size also applies. Default page size is 100. Pass `next_cursor` back as `cursor`, keeping the profile, operation, region, and page size unchanged. Continue until the token is empty, even if a page has no rows. EC2 instance page sizes apply to the AWS response and are not a local slicing guarantee.
 
-Exactly one account scope is required, as for existing AWS detail operations. Credentials must belong to that account (or assume its configured role). The adapter uses the profile account as normalized metadata; it does not perform STS identity verification on each request. Region allowlists and service filters still apply. Unknown params are rejected before contacting AWS.
+Exactly one account scope is required, as for existing AWS detail operations. Credentials must belong to that account (or assume its configured role). `describe_security_group_rules` verifies the caller account using STS on each page and binds continuation to profile, account and region. The other operations rely on the configured account for normalized metadata. Region allowlists and service filters apply. Unknown params are rejected before contacting AWS.
+
+`aws.ec2.describe_route_tables` and `aws.ec2.describe_network_interfaces` verify the caller and bind each continuation to its VPC. They return configured routes and subnet associations, or network interfaces and their security group, instance and IP associations. EC2 reports the main table flag and does not enumerate implicit main-table subnet associations. [EC2 route tables](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeRouteTables.html) · [EC2 network interfaces](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeNetworkInterfaces.html)
 
 S3 lists general-purpose buckets only, using the requested regional endpoint and AWS BucketRegion filter. It does not read object bodies, keys, or directory buckets. EKS returns cluster names; use the existing describe_cluster operation for details. ELB list operations return load balancer metadata; separate listener and target-health operations provide those details.
+
+Use `storage_access` to collect S3 public access evidence across a region. Use `aws.s3.get_bucket_access` or `aws.s3control.get_access_point_access` to verify one resource with STS caller-account validation. [Parameters and evidence fields](dsl.md#storage-access)
 
 Example:
 

@@ -65,6 +65,11 @@ func TestGCPFolderDetailsVerifyAncestryBeforeReading(t *testing.T) {
 			t.Fatal("missing verified folder ancestry")
 		}
 	}
+	req := requests[0]
+	req.RequestBudget = 1
+	if _, err := adapter.NativeRead(t.Context(), req); !hasProviderErrorCode(err, "query_budget_exceeded") || ancestryCalls != 3 || detailCalls != 3 {
+		t.Fatalf("one-call budget must stop before reading ancestry or product details: ancestry=%d, detail=%d, err=%v", ancestryCalls, detailCalls, err)
+	}
 	folder = "outside"
 	before := detailCalls
 	for _, req := range requests {

@@ -2,10 +2,13 @@ package providers
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/sdkerr"
 	cce "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cce/v3"
 	ccemodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cce/v3/model"
 	cceregion "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cce/v3/region"
@@ -88,19 +91,76 @@ func (a *huaweiAdapter) readDeepDetail(ctx context.Context, request provider.Nat
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "invalid_region", Operation: spec.operation, Message: err.Error()}
 	}
-	hc, err := cce.CceClientBuilder().WithRegion(region).WithCredential(credential).WithHttpConfig(huaweiHTTPConfig(ctx)).SafeBuild()
+	httpConfig := huaweiHTTPConfig(ctx).WithHttpRoundTripper(huaweiRDSRequestTransport{ctx})
+	hc, err := cce.CceClientBuilder().WithRegion(region).WithCredential(credential).WithHttpConfig(httpConfig).SafeBuild()
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "authentication_error", Operation: spec.operation, Message: err.Error()}
 	}
-	var client huaweiCCEDetailAPI = cce.NewCceClient(hc)
+	client := cce.NewCceClient(hc)
 	response, err := callHuaweiCCEDetail(client, &ccemodel.ShowClusterRequest{ClusterId: clusterID})
 	if err != nil {
 		return provider.Page{}, huaweiDeepError(spec.operation, err)
 	}
-	if response == nil || response.Metadata == nil || response.Metadata.Uid == nil || *response.Metadata.Uid == "" {
+	if response == nil || response.Metadata == nil || deref(response.Metadata.Uid) != clusterID {
 		return provider.Page{Requests: 1}, deepNotFound(spec.operation, spec.kind)
 	}
-	return oneDeepDetailPage(a.huaweiCCEDetailRow(response, regionID, project)), nil
+	page := oneDeepDetailPage(a.huaweiCCEDetailRow(response, regionID, project))
+	collectCCEAudit(ctx, client, request, clusterID, &page)
+	if response.Spec != nil {
+		target := groupRuleTarget{op: spec.operation, region: regionID, account: project}
+		e := newControlPlaneEvidence(ctx, request, clusterID, &page)
+		collectCCEKey(e, target, response.Spec, credential)
+		a.collectCCESources(e, target, response.Spec, credential)
+	}
+	return page, nil
+}
+
+func collectCCEAudit(ctx context.Context, client *cce.CceClient, request provider.NativeRequest, cluster string, page *provider.Page) {
+	row := page.Rows[0]
+	state := auditBatchEvidence(row)
+	state["audit_enabled"], state["audit_log_retention_days"] = "not_collected", "not_collected"
+	fail := func(err error) {
+		page.Incomplete = auditReadIssue(request.Operation, cluster, "could not collect CCE control plane audit configuration", err)
+		state["audit_enabled"], state["audit_log_retention_days"] = storageEvidenceState(page.Incomplete), storageEvidenceState(page.Incomplete)
+	}
+	if err := ctx.Err(); err != nil {
+		fail(err)
+		return
+	}
+	if request.RequestBudget > 0 && page.Requests >= request.RequestBudget {
+		page.Incomplete = &provider.Error{Code: "query_budget_exceeded", Operation: request.Operation, ResourceID: cluster, Message: "no remaining request for CCE control plane audit configuration"}
+		return
+	}
+	logType := ccemodel.GetShowClusterConfigRequestTypeEnum().AUDIT
+	page.Requests++
+	result, err := client.ShowClusterConfig(&ccemodel.ShowClusterConfigRequest{ClusterId: cluster, Type: &logType})
+	if err != nil {
+		fail(huaweiScopedReadError(ctx, request.Operation, cluster, err))
+		return
+	}
+	var audit *ccemodel.ClusterLogConfigLogConfigs
+	if result != nil && result.LogConfigs != nil {
+		for _, item := range *result.LogConfigs {
+			if deref(item.Name) != "audit" {
+				continue
+			}
+			if audit != nil {
+				fail(&provider.Error{Code: "invalid_provider_response", Message: "CCE returned multiple audit configurations"})
+				return
+			}
+			audit = &item
+		}
+	}
+	if audit == nil || audit.Enable == nil || (audit.Type != nil && audit.Type.Value() != "audit") {
+		fail(&provider.Error{Code: "invalid_provider_response", Message: "CCE did not return the control plane audit switch"})
+		return
+	}
+	setPostureBool(row, "audit_enabled", audit.Enable)
+	state["audit_enabled"], state["audit_log_retention_days"] = "collected", "unavailable"
+	if result.TtlInDays != nil && *result.TtlInDays >= 0 && *result.TtlInDays <= 30 {
+		setPosture(row, "audit_log_retention_days", *result.TtlInDays)
+		state["audit_log_retention_days"] = "collected"
+	}
 }
 
 func (a *huaweiAdapter) listCCENodes(ctx context.Context, request provider.NativeRequest) (provider.Page, error) {
@@ -156,28 +216,158 @@ func (a *huaweiAdapter) listCCENodes(ctx context.Context, request provider.Nativ
 				continue
 			}
 			name := ""
-			if node.Metadata.Name != nil { name = *node.Metadata.Name }
+			if node.Metadata.Name != nil {
+				name = *node.Metadata.Name
+			}
 			row := newDeepDetailRow(a.Provider(), a.name, *node.Metadata.Uid, name, "cce", "CCE::Node", "kubernetes", "node", regionID, project)
 			attrs := row["attributes"].(map[string]any)
 			if node.Metadata.OwnerReferences != nil {
-				if node.Metadata.OwnerReferences.NodepoolID != nil { attrs["node_pool_id"] = *node.Metadata.OwnerReferences.NodepoolID }
-				if node.Metadata.OwnerReferences.NodepoolName != nil { attrs["node_pool_name"] = *node.Metadata.OwnerReferences.NodepoolName }
+				if node.Metadata.OwnerReferences.NodepoolID != nil {
+					attrs["node_pool_id"] = *node.Metadata.OwnerReferences.NodepoolID
+				}
+				if node.Metadata.OwnerReferences.NodepoolName != nil {
+					attrs["node_pool_name"] = *node.Metadata.OwnerReferences.NodepoolName
+				}
 			}
 			if node.Status != nil {
-				if node.Status.Phase != nil { row["state"] = strings.ToLower(node.Status.Phase.Value()) }
-				if node.Status.ServerId != nil { attrs["server_id"] = *node.Status.ServerId }
-				if node.Status.ConfigurationUpToDate != nil { attrs["configuration_up_to_date"] = *node.Status.ConfigurationUpToDate }
+				if node.Status.Phase != nil {
+					row["state"] = strings.ToLower(node.Status.Phase.Value())
+				}
+				if node.Status.ServerId != nil {
+					attrs["server_id"] = *node.Status.ServerId
+				}
+				if node.Status.ConfigurationUpToDate != nil {
+					attrs["configuration_up_to_date"] = *node.Status.ConfigurationUpToDate
+				}
 			}
 			rows = append(rows, row)
 		}
 	}
 	next := ""
-	if response != nil && response.PageInfo != nil && response.PageInfo.NextMarker != nil { next = *response.PageInfo.NextMarker }
+	if response != nil && response.PageInfo != nil && response.PageInfo.NextMarker != nil {
+		next = *response.PageInfo.NextMarker
+	}
 	return provider.Page{Rows: rows, NextToken: next, Scanned: len(rows), Requests: 1}, nil
 }
 
 func huaweiDeepError(operation string, err error) error {
 	return &provider.Error{Code: "huawei_api_error", Operation: operation, Message: err.Error(), Retryable: containsAny(strings.ToLower(err.Error()), "throttl", "timeout")}
+}
+
+// Preserve missing fields in list responses where the SDK would substitute a zero value.
+type huaweiRDSPostureInstance struct {
+	rdsmodel.InstanceResponse
+	ProjectID        string  `json:"project_id"`
+	EnableSSL        *bool   `json:"enable_ssl"`
+	DiskEncryptionID *string `json:"disk_encryption_id"`
+	Backup           *struct {
+		KeepDays *int32 `json:"keep_days"`
+	} `json:"backup_strategy"`
+}
+
+type huaweiRDSPostureResponse struct {
+	Instances      *[]huaweiRDSPostureInstance `json:"instances"`
+	TotalCount     *int32                      `json:"total_count"`
+	HttpStatusCode int                         `json:"-"`
+}
+
+type huaweiRDSRequestTransport struct{ ctx context.Context }
+
+func (t huaweiRDSRequestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return http.DefaultTransport.RoundTrip(req.WithContext(t.ctx))
+}
+
+func (a *huaweiAdapter) listRDSPosture(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
+	op := provider.HuaweiDatabasePostureOperation
+	if err := databasePostureScope(a.profile, "rds", op, req.Accounts); err != nil {
+		return provider.Page{}, err
+	}
+	project, err := exactDetailScope(a.profile.Scopes.Projects, req.Accounts[0], op, "project_id")
+	if err != nil {
+		return provider.Page{}, err
+	}
+	regionID, err := exactDetailRegion(req.Region, a.profile.Regions, op)
+	if err != nil {
+		return provider.Page{}, err
+	}
+	reg, err := rdsregion.SafeValueOf(regionID)
+	if err != nil {
+		return provider.Page{}, &provider.Error{Code: "invalid_region", Operation: op, Message: "Huawei SDK does not recognize the requested RDS region"}
+	}
+	var offset int64
+	if req.PageToken != "" {
+		offset, err = strconv.ParseInt(req.PageToken, 10, 32)
+		if err != nil || offset <= 0 {
+			return provider.Page{}, &provider.Error{Code: "invalid_cursor", Operation: op, Message: "Huawei RDS cursor must be a positive offset"}
+		}
+	}
+	credential, err := a.huaweiBasicCredential(op, project)
+	if err != nil {
+		return provider.Page{}, err
+	}
+	// The generated SDK read does not accept a context. Carry it through the
+	// signed request so a canceled scan can interrupt a request already in flight.
+	httpConfig := huaweiHTTPConfig(ctx)
+	requestCtx, cancel := context.WithTimeout(ctx, httpConfig.Timeout)
+	defer cancel()
+	httpConfig.WithHttpRoundTripper(huaweiRDSRequestTransport{requestCtx})
+	client, err := rds.RdsClientBuilder().WithRegion(reg).WithCredential(credential).WithHttpConfig(httpConfig).SafeBuild()
+	if err != nil {
+		return provider.Page{}, huaweiDeepError(op, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return provider.Page{}, err
+	}
+	limit, start := nativeHuaweiListLimit(req.Limit, 100), int32(offset)
+	definition := rds.GenReqDefForListInstances()
+	definition.Response = new(huaweiRDSPostureResponse)
+	page := provider.Page{Requests: 1}
+	result, err := client.Sync(&rdsmodel.ListInstancesRequest{Limit: &limit, Offset: &start}, definition)
+	if ctx.Err() != nil {
+		return page, ctx.Err()
+	}
+	if err != nil {
+		var serviceError *sdkerr.ServiceResponseError
+		if errors.As(err, &serviceError) && serviceError.StatusCode == http.StatusForbidden {
+			return page, &provider.Error{Code: "permission_denied", Operation: op, Message: "Huawei Cloud denied the RDS read"}
+		}
+		return page, huaweiSourceError(op, err)
+	}
+	response := result.(*huaweiRDSPostureResponse)
+	if response.Instances == nil || response.TotalCount == nil || *response.TotalCount < 0 {
+		return page, invalidDatabaseResponse(op, "Huawei Cloud omitted the RDS list or its total count")
+	}
+	page.Scanned = len(*response.Instances)
+	if next := offset + int64(page.Scanned); next < int64(*response.TotalCount) {
+		if page.Scanned == 0 {
+			return page, invalidDatabaseResponse(op, "Huawei Cloud returned an empty RDS page before the end of the list")
+		}
+		page.NextToken = strconv.FormatInt(next, 10)
+	}
+	for _, instance := range *response.Instances {
+		if instance.Id == "" || instance.Region != regionID || (instance.ProjectID != "" && instance.ProjectID != project) {
+			return provider.Page{Requests: 1}, invalidDatabaseResponse(op, "Huawei Cloud returned an invalid RDS identity or an instance outside the configured project or region")
+		}
+		row := a.huaweiRDSDetailRow(instance.InstanceResponse, project)
+		fields := map[string]any{
+			"publicly_accessible": nil, "encryption_enabled": nil, "backup_enabled": nil, "backup_retention_days": nil,
+			"transport_encryption_enabled": databaseField(instance.EnableSSL),
+		}
+		if len(instance.PublicIps) > 0 || len(valueOrZero(instance.PublicDnsNames)) > 0 {
+			fields["publicly_accessible"] = true
+		} else if instance.PublicIps != nil && (instance.PublicDnsNames != nil || (instance.Datastore != nil && !strings.EqualFold(instance.Datastore.Type.Value(), "SQLServer"))) {
+			fields["publicly_accessible"] = false
+		}
+		if instance.DiskEncryptionID != nil {
+			fields["encryption_enabled"] = *instance.DiskEncryptionID != ""
+		}
+		if instance.Backup != nil && instance.Backup.KeepDays != nil && *instance.Backup.KeepDays >= 0 {
+			fields["backup_enabled"], fields["backup_retention_days"] = *instance.Backup.KeepDays > 0, *instance.Backup.KeepDays
+		}
+		applyDatabasePosture(row, fields)
+		page.Rows = append(page.Rows, row)
+	}
+	return page, nil
 }
 
 func (a *huaweiAdapter) huaweiRDSDetailRow(instance rdsmodel.InstanceResponse, project string) map[string]any {
@@ -216,7 +406,7 @@ func (a *huaweiAdapter) huaweiRDSDetailRow(instance rdsmodel.InstanceResponse, p
 	}
 	setRelated(row, "replica_ids", related)
 	setPosture(row, "encryption_enabled", instance.DiskEncryptionId != "")
-	setPosture(row, "transport_encryption_required", instance.EnableSsl)
+	setPosture(row, "transport_encryption_enabled", instance.EnableSsl)
 	setPosture(row, "multi_zone", strings.EqualFold(instance.Type, "Ha"))
 	setPosture(row, "publicly_accessible", len(instance.PublicIps) > 0 || (instance.PublicDnsNames != nil && len(*instance.PublicDnsNames) > 0))
 	if instance.BackupStrategy != nil {
@@ -270,6 +460,7 @@ func (a *huaweiAdapter) huaweiCCEDetailRow(response *ccemodel.ShowClusterRespons
 		}
 		if spec.HostNetwork.ControlPlaneSecurityGroup != nil {
 			groups = append(groups, *spec.HostNetwork.ControlPlaneSecurityGroup)
+			setRelated(row, "control_plane_security_group_ids", []string{*spec.HostNetwork.ControlPlaneSecurityGroup})
 		}
 		setRelated(row, "security_group_ids", groups)
 	}
@@ -284,10 +475,47 @@ func (a *huaweiAdapter) huaweiCCEDetailRow(response *ccemodel.ShowClusterRespons
 	} else if spec.KubernetesSvcIpRange != nil {
 		attributes["service_cidr"] = *spec.KubernetesSvcIpRange
 	}
-	setPosture(row, "public_endpoint_enabled", spec.PublicAccess != nil)
-	setPosture(row, "private_endpoint_enabled", true)
-	setPosture(row, "secrets_encryption_enabled", spec.EncryptionConfig != nil)
-	setPosture(row, "control_plane_storage_encrypted", spec.EnableMasterVolumeEncryption != nil && *spec.EnableMasterVolumeEncryption)
+	if response.Status != nil && response.Status.Endpoints != nil {
+		public, private, complete := false, false, len(*response.Status.Endpoints) > 0
+		for _, endpoint := range *response.Status.Endpoints {
+			switch deref(endpoint.Type) {
+			case "External":
+				public = true
+			case "Internal":
+				private = true
+			default:
+				complete = false
+			}
+		}
+		if complete || public {
+			setPosture(row, "public_endpoint_enabled", public)
+		}
+		if complete || private {
+			setPosture(row, "private_endpoint_enabled", private)
+		}
+	}
+	if access := spec.PublicAccess; access != nil && access.Cidrs != nil {
+		if cidrs, ok := networkCIDRs((*access.Cidrs)...); ok && len(cidrs) == len(*access.Cidrs) {
+			setPosture(row, "configured_public_source_cidrs", append([]string{}, cidrs...))
+		}
+	}
+	mode := "Default"
+	var keyPresent bool
+	if config := spec.EncryptionConfig; config != nil {
+		if config.Mode != nil {
+			mode = config.Mode.Value()
+		} else {
+			mode = ""
+		}
+		keyPresent = deref(config.KmsKeyID) != ""
+	}
+	switch mode {
+	case "Default", "KMS":
+		setPosture(row, "secrets_encryption_enabled", true)
+		setPosture(row, "secrets_encryption_mode", mode)
+		setPosture(row, "secrets_encryption_key_reference_present", keyPresent)
+	}
+	setPostureBool(row, "control_plane_storage_encrypted", spec.EnableMasterVolumeEncryption)
 	setPosture(row, "deletion_protection", spec.DeletionProtection != nil && *spec.DeletionProtection)
 	return row
 }

@@ -7,6 +7,8 @@ func classifyAlibabaInventory(nativeType string) (string, string) {
 	switch nativeType {
 	case "ACS::ECS::Instance":
 		return "compute", "instance"
+	case "ACS::ECS::Snapshot":
+		return "compute", "snapshot"
 	case "ACS::ECS::Disk":
 		return "compute", "disk"
 	case "ACS::OSS::Bucket":

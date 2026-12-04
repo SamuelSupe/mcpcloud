@@ -9,6 +9,12 @@ import (
 )
 
 func Validate(q Query) error {
+	if q.IncludeBackups && q.Source != model.SourceDatabasePosture {
+		return fmt.Errorf("include backups requires database_posture")
+	}
+	if q.IncludePosture && q.Source != model.SourceResources && q.Source != model.SourceIAM {
+		return fmt.Errorf("include posture requires resources or iam")
+	}
 	if q.Limit <= 0 || q.Limit > 50_000 {
 		return fmt.Errorf("limit must be between 1 and 50000")
 	}
@@ -59,7 +65,7 @@ func Validate(q Query) error {
 			return fmt.Errorf("cost amount aggregation must group by currency")
 		}
 	}
-	if (q.Source == model.SourceResources || q.Source == model.SourceIAM) && q.Range != nil {
+	if q.Source != model.SourceMetrics && q.Source != model.SourceCosts && q.Range != nil {
 		return fmt.Errorf("range is only supported for metrics and costs")
 	}
 	if q.Source != model.SourceMetrics && q.Step != 0 {

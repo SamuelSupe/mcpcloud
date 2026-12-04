@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+
+	"mcpcloud/internal/numeric"
 )
 
 func ValueAt(row map[string]any, path string) (any, bool) {
@@ -13,6 +15,9 @@ func ValueAt(row map[string]any, path string) (any, bool) {
 		return value, true
 	}
 	parts := splitPath(path)
+	if len(parts) == 0 {
+		return nil, false
+	}
 	var current any = row
 	for _, part := range parts {
 		m, ok := current.(map[string]any)
@@ -28,18 +33,34 @@ func ValueAt(row map[string]any, path string) (any, bool) {
 }
 
 func splitPath(path string) []string {
-	path = strings.ReplaceAll(path, "[\"", ".")
-	path = strings.ReplaceAll(path, "['", ".")
-	path = strings.ReplaceAll(path, "\"]", "")
-	path = strings.ReplaceAll(path, "']", "")
-	parts := strings.Split(path, ".")
-	out := parts[:0]
-	for _, p := range parts {
-		if p != "" {
-			out = append(out, p)
+	var parts []string
+	for path != "" {
+		end := strings.IndexAny(path, ".[")
+		if end < 0 {
+			return append(parts, path)
 		}
+		if end == 0 {
+			return nil
+		}
+		parts = append(parts, path[:end])
+		path = path[end:]
+		for strings.HasPrefix(path, "[") {
+			end = strings.IndexByte(path, ']')
+			if end < 3 || (path[1] != '"' && path[1] != '\'') || path[end-1] != path[1] {
+				return nil
+			}
+			parts = append(parts, path[2:end-1])
+			path = path[end+1:]
+		}
+		if path == "" {
+			return parts
+		}
+		if path[0] != '.' || len(path) == 1 {
+			return nil
+		}
+		path = path[1:]
 	}
-	return out
+	return nil
 }
 
 func compare(actual any, op string, expected any) (bool, error) {
@@ -76,66 +97,42 @@ func compare(actual any, op string, expected any) (bool, error) {
 	case "ends_with":
 		return strings.HasSuffix(as, es), nil
 	}
-	af, aerr := strconv.ParseFloat(as, 64)
-	ef, eerr := strconv.ParseFloat(es, 64)
-	if aerr == nil && eerr == nil {
-		switch op {
-		case ">":
-			return af > ef, nil
-		case ">=":
-			return af >= ef, nil
-		case "<":
-			return af < ef, nil
-		case "<=":
-			return af <= ef, nil
-		}
+	order := strings.Compare(as, es)
+	left, right := numeric.Parse(as), numeric.Parse(es)
+	if left.Valid() && right.Valid() {
+		order = left.Compare(right)
 	}
 	switch op {
 	case ">":
-		return as > es, nil
+		return order > 0, nil
 	case ">=":
-		return as >= es, nil
+		return order >= 0, nil
 	case "<":
-		return as < es, nil
+		return order < 0, nil
 	case "<=":
-		return as <= es, nil
+		return order <= 0, nil
 	default:
 		return false, fmt.Errorf("unsupported operator %q", op)
 	}
 }
 
 func valuesEqual(a, b any) bool {
-	if af, ok := number(a); ok {
-		if bf, ok := number(b); ok {
-			return af == bf
-		}
-	}
-	if reflect.DeepEqual(a, b) {
-		return true
-	}
 	as, aok := scalarString(a)
 	bs, bok := scalarString(b)
-	return aok && bok && as == bs
-}
-
-func number(v any) (float64, bool) {
-	switch n := v.(type) {
-	case int:
-		return float64(n), true
-	case int32:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case float32:
-		return float64(n), true
-	case float64:
-		return n, true
-	case json.Number:
-		f, err := n.Float64()
-		return f, err == nil
-	default:
-		return 0, false
+	if !aok || !bok {
+		return reflect.DeepEqual(a, b)
 	}
+	if as == bs {
+		return true
+	}
+	// Quoted strings such as account identifiers preserve leading zeroes.
+	_, aString := a.(string)
+	_, bString := b.(string)
+	if aString || bString {
+		return false
+	}
+	left, right := numeric.Parse(as), numeric.Parse(bs)
+	return left.Valid() && right.Valid() && left.Compare(right) == 0
 }
 
 func scalarString(v any) (string, bool) {
@@ -144,12 +141,17 @@ func scalarString(v any) (string, bool) {
 		return value, true
 	case bool:
 		return strconv.FormatBool(value), true
+	case json.Number:
+		return value.String(), true
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return fmt.Sprint(value), true
+	case float32:
+		return strconv.FormatFloat(float64(value), 'f', -1, 32), true
+	case float64:
+		return strconv.FormatFloat(value, 'f', -1, 64), true
 	case fmt.Stringer:
 		return value.String(), true
 	default:
-		if n, ok := number(v); ok {
-			return strconv.FormatFloat(n, 'f', -1, 64), true
-		}
 		return "", false
 	}
 }

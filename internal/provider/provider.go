@@ -12,23 +12,36 @@ import (
 	"mcpcloud/internal/model"
 )
 
+const AzureProviderOperationsCatalog = "azure.authorization.get_provider_operations"
+
+const GCPPredefinedRoleOperation = "gcp.iam.get_predefined_role"
+
 type Capability struct {
-	Provider   model.Provider `json:"provider"`
-	Profile    string         `json:"profile,omitempty"`
-	Source     model.Source   `json:"source"`
-	Domains    []string       `json:"domains,omitempty"`
-	Kinds      []string       `json:"kinds,omitempty"`
-	Operations []string       `json:"operations,omitempty"`
-	Status     string         `json:"status"`
-	Notes      string         `json:"notes,omitempty"`
+	Provider          model.Provider `json:"provider"`
+	Profile           string         `json:"profile,omitempty"`
+	Source            model.Source   `json:"source"`
+	Domains           []string       `json:"domains,omitempty"`
+	Kinds             []string       `json:"kinds,omitempty"`
+	Operations        []string       `json:"operations,omitempty"`
+	Status            string         `json:"status"`
+	Notes             string         `json:"notes,omitempty"`
+	QueryFields       []string       `json:"query_fields,omitempty"`
+	Permissions       []string       `json:"permissions,omitempty"`
+	QueryOperation    string         `json:"query_operation,omitempty"`
+	BackupOperation   string         `json:"backup_query_operation,omitempty"`
+	BackupPermissions []string       `json:"backup_query_permissions,omitempty"`
 }
 
 type Operation struct {
-	Name        string         `json:"name"`
-	Provider    model.Provider `json:"provider"`
-	Service     string         `json:"service"`
-	Description string         `json:"description"`
-	Parameters  map[string]any `json:"parameters"`
+	Name                  string         `json:"name"`
+	Provider              model.Provider `json:"provider"`
+	Service               string         `json:"service"`
+	Description           string         `json:"description"`
+	Parameters            map[string]any `json:"parameters"`
+	ResultFields          []string       `json:"result_fields,omitempty"`
+	Permissions           []string       `json:"permissions,omitempty"`
+	RequestsPerRead       int            `json:"-"`
+	CollectsProviderPages bool           `json:"-"`
 }
 
 func (o Operation) ValidateParams(params map[string]any) error {
@@ -92,30 +105,33 @@ func (o Operation) ValidateParams(params map[string]any) error {
 }
 
 type QueryRequest struct {
-	Source    model.Source
-	Region    string
-	Accounts  []string
-	Metrics   []string
-	Start     *time.Time
-	End       *time.Time
-	Step      time.Duration
-	Limit     int
-	PageToken string
+	Source        model.Source
+	Region        string
+	Accounts      []string
+	Metrics       []string
+	Start         *time.Time
+	End           *time.Time
+	Step          time.Duration
+	Limit         int
+	PageToken     string
+	RequestBudget int
 }
 
 type Page struct {
-	Rows      []map[string]any
-	NextToken string
-	Scanned   int
-	Requests  int
+	Rows       []map[string]any
+	NextToken  string
+	Scanned    int
+	Requests   int
+	Incomplete *Error // The provider returned usable rows but could not enumerate the entire target.
 }
 
 type NativeRequest struct {
-	Operation string
-	Region    string
-	Params    map[string]any
-	PageToken string
-	Limit     int
+	Operation     string
+	Region        string
+	Params        map[string]any
+	PageToken     string
+	Limit         int
+	RequestBudget int
 }
 
 type Adapter interface {
@@ -129,10 +145,11 @@ type Adapter interface {
 }
 
 type Error struct {
-	Code      string
-	Message   string
-	Operation string
-	Retryable bool
+	Code       string
+	Message    string
+	Operation  string
+	ResourceID string
+	Retryable  bool
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
@@ -195,9 +212,81 @@ func BaselineCapabilities() []Capability {
 			Capability{Provider: cloud, Source: model.SourceIAM, Domains: []string{"iam"}, Kinds: []string{"user", "role", "service_account", "policy", "binding"}, Status: "inventory", Notes: "compiled cloud-native IAM inventory connector; enterprise directories are excluded"},
 			Capability{Provider: cloud, Source: model.SourceMetrics, Domains: []string{"monitoring"}, Kinds: []string{"metric"}, Status: "available", Notes: "compiled read-only metric connector; inspect profile capabilities for provider-specific prerequisites"},
 			Capability{Provider: cloud, Source: model.SourceCosts, Domains: []string{"cost"}, Kinds: []string{"cost_record"}, Status: "available", Notes: "compiled read-only billing connector; inspect profile capabilities for provider-specific prerequisites"},
+			NetworkRuleCapability(cloud),
+			StorageAccessCapability(cloud),
+			DatabasePostureCapability(cloud),
+			AuditPostureCapability(cloud),
 		)
 	}
 	return result
+}
+
+const AWSSecurityGroupRulesOperation = "aws.ec2.describe_security_group_rules"
+const AzureSecurityGroupRulesOperation = "azure.network.security_groups.list"
+const GCPFirewallRulesOperation = "gcp.compute.firewalls.list"
+const HuaweiSecurityGroupRulesOperation = "huawei.vpc.list_security_group_rules"
+const AlibabaSecurityGroupRulesOperation = "alibaba.ecs.describe_security_group_attribute"
+const TencentSecurityGroupRulesOperation = "tencent.vpc.describe_security_group_policies"
+const VolcengineSecurityGroupRulesOperation = "volcengine.vpc.describe_security_group_attributes"
+
+func NetworkRuleCapability(cloud model.Provider) Capability {
+	capability := Capability{Provider: cloud, Source: model.SourceNetworkRules, Domains: []string{"network"}, Kinds: []string{"network_rule"}, Status: "unsupported", Notes: "normalized network rules are not implemented by this provider"}
+	switch cloud {
+	case model.ProviderAWS:
+		capability.Status = "available"
+		capability.Notes = "requires one configured AWS account, the network domain or ec2 service, and an exact region per target; reports group rules without evaluating public reachability"
+		capability.QueryOperation = AWSSecurityGroupRulesOperation
+		capability.Operations = []string{AWSSecurityGroupRulesOperation}
+		capability.Permissions = []string{"ec2:DescribeSecurityGroupRules"}
+		capability.QueryFields = []string{"attributes.icmp_type", "attributes.icmp_code", "attributes.peer_group_id", "attributes.peer_account_id", "attributes.peer_prefix_list_id"}
+	case model.ProviderAzure:
+		capability.Status = "available"
+		capability.Notes = "requires configured subscriptions and the network domain; includes default and custom rules, one row per destination port range"
+		capability.QueryOperation = AzureSecurityGroupRulesOperation
+		capability.Operations = []string{"azure.network.security_groups.get"}
+		capability.Permissions = []string{"Microsoft.Network/networkSecurityGroups/read"}
+		capability.QueryFields = []string{"attributes.priority", "attributes.default_rule", "attributes.source_addresses", "attributes.destination_addresses", "attributes.source_ports", "attributes.source_group_ids", "attributes.destination_group_ids"}
+	case model.ProviderGCP:
+		capability.Status = "available"
+		capability.Notes = "requires an explicit project and the network domain or compute service; reads global VPC firewall rules and their enabled state"
+		capability.QueryOperation = GCPFirewallRulesOperation
+		capability.Operations = []string{"gcp.compute.firewalls.get", "gcp.compute.networks.get_effective_firewalls"}
+		capability.Permissions = []string{"compute.firewalls.list"}
+		capability.QueryFields = []string{"attributes.priority", "attributes.source_addresses", "attributes.destination_addresses", "attributes.source_tags", "attributes.target_tags", "attributes.source_service_accounts", "attributes.target_service_accounts"}
+	case model.ProviderHuawei:
+		capability.Status = "available"
+		capability.Notes = "requires an explicit project and exact region per target; reads regional VPC V3 security group rules"
+		capability.QueryOperation = HuaweiSecurityGroupRulesOperation
+		capability.Operations = []string{HuaweiSecurityGroupRulesOperation}
+		capability.Permissions = []string{"vpc:securityGroupRules:list"}
+		capability.QueryFields = []string{"attributes.priority", "attributes.ip_family", "attributes.peer_group_id", "attributes.peer_address_group_id"}
+	case model.ProviderAlibaba, model.ProviderTencent, model.ProviderVolcengine:
+		capability.Status = "available"
+		capability.Notes = "requires one configured account and an exact region per target; verifies the caller account and reads regional group inventory and rule pages"
+		capability.QueryFields = []string{"attributes.priority", "attributes.peer_cidrs", "attributes.peer_group_id"}
+		switch cloud {
+		case model.ProviderAlibaba:
+			capability.QueryOperation = AlibabaSecurityGroupRulesOperation
+			capability.Permissions = []string{"ecs:DescribeSecurityGroups", "ecs:DescribeSecurityGroupAttribute"}
+			capability.QueryFields = append(capability.QueryFields, "attributes.peer_account_id", "attributes.peer_prefix_list_id", "attributes.local_cidrs", "attributes.local_group_id", "attributes.local_prefix_list_id", "attributes.source_port_range", "attributes.port_list_id")
+		case model.ProviderTencent:
+			capability.QueryOperation = TencentSecurityGroupRulesOperation
+			capability.Permissions = []string{"sts:GetCallerIdentity", "vpc:DescribeSecurityGroups", "vpc:DescribeSecurityGroupPolicies"}
+			capability.QueryFields = append(capability.QueryFields, "attributes.policy_index", "attributes.policy_version", "attributes.peer_address_template_id", "attributes.peer_address_template_group_id", "attributes.service_template_id", "attributes.service_template_group_id", "attributes.port_ranges")
+		case model.ProviderVolcengine:
+			capability.QueryOperation = VolcengineSecurityGroupRulesOperation
+			capability.Permissions = []string{"vpc:DescribeSecurityGroups", "vpc:DescribeSecurityGroupAttributes"}
+			capability.QueryFields = append(capability.QueryFields, "attributes.peer_prefix_list_id", "attributes.peer_prefix_list_cidrs", "attributes.local_cidr", "attributes.source_port_from", "attributes.source_port_to")
+		}
+		capability.Operations = []string{capability.QueryOperation}
+	}
+	if capability.Status == "available" {
+		capability.QueryFields = append([]string{
+			"attributes.rule_id", "attributes.group_id", "attributes.direction", "attributes.action", "attributes.enabled",
+			"attributes.protocol", "attributes.port_from", "attributes.port_to", "attributes.peer_cidr", "attributes.any_source_address",
+		}, capability.QueryFields...)
+	}
+	return capability
 }
 
 func (r *Registry) Operations() []Operation {
@@ -215,10 +304,13 @@ func (r *Registry) Operations() []Operation {
 	return operations
 }
 
-func (r *Registry) Statuses(ctx context.Context) []model.ProfileStatus {
+func (r *Registry) Statuses(ctx context.Context, cloud model.Provider) []model.ProfileStatus {
 	statuses := make([]model.ProfileStatus, 0, len(r.adapters))
 	for _, name := range r.Profiles() {
-		statuses = append(statuses, r.adapters[name].Readiness(ctx))
+		adapter := r.adapters[name]
+		if cloud == "" || adapter.Provider() == cloud {
+			statuses = append(statuses, adapter.Readiness(ctx))
+		}
 	}
 	return statuses
 }
@@ -257,13 +349,13 @@ func FromConfig(cfg config.Config) (*Registry, error) {
 var CoreDomains = []string{"compute", "storage", "network", "iam", "database", "kubernetes", "monitoring", "logging", "cost"}
 
 var CoreKinds = []string{
-	"instance", "disk", "bucket", "network", "subnet", "security_group", "public_ip", "load_balancer",
+	"instance", "disk", "snapshot", "bucket", "container", "access_point", "network", "network_interface", "subnet", "security_group", "network_rule", "public_ip", "load_balancer",
 	"user", "role", "service_account", "policy", "binding", "database", "cache", "cluster", "node_pool",
 	"metric", "alarm", "log_project", "log_group", "log_index", "log_sink", "cost_record",
 }
 
 var InventoryKinds = []string{
-	"instance", "disk", "bucket", "network", "subnet", "security_group", "public_ip", "load_balancer",
+	"instance", "disk", "snapshot", "bucket", "network", "subnet", "security_group", "public_ip", "load_balancer",
 	"user", "role", "service_account", "policy", "binding", "database", "cache", "cluster", "node_pool",
 	"alarm", "log_project", "log_group", "log_index", "log_sink",
 }

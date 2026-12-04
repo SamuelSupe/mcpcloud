@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"time"
 
@@ -33,8 +34,17 @@ func init() {
 func (a *alibabaAdapter) Provider() model.Provider { return model.ProviderAlibaba }
 func (a *alibabaAdapter) Profile() string          { return a.name }
 func (a *alibabaAdapter) Capabilities() []provider.Capability {
-	c := capabilities(model.ProviderAlibaba, alibabaResourcesOperation, alibabaMetricsOperation, alibabaCostsOperation)
+	c := capabilities(model.ProviderAlibaba, alibabaResourcesOperation, alibabaMetricsOperation, alibabaCostsOperation, a.profile)
 	for i := range c {
+		if c[i].Source == model.SourceIAM {
+			c[i].Operations = append(c[i].Operations, alibabaRolePoliciesOperation, alibabaPolicyVersionOperation)
+		}
+		if c[i].Source == model.SourceNetworkRules && !groupRulesConfigured(a.profile, "ecs") {
+			c[i].Status = "not_configured"
+		}
+		if c[i].Source == model.SourceStorageAccess && (len(a.profile.Scopes.Accounts) != 1 || !storageAccessAllowed(a.profile, "oss")) {
+			c[i].Status = "not_configured"
+		}
 		if c[i].Source == model.SourceMetrics && len(a.profile.Scopes.Accounts) != 1 {
 			c[i].Status = "not_configured"
 			c[i].Notes = "requires exactly one scopes.accounts entry because CloudMonitor does not select a target account"
@@ -44,14 +54,35 @@ func (a *alibabaAdapter) Capabilities() []provider.Capability {
 }
 func (a *alibabaAdapter) Operations() []provider.Operation {
 	operations := []provider.Operation{operation(alibabaResourcesOperation, model.ProviderAlibaba, "resourcecenter", "Search Alibaba Cloud Resource Center by resource group, region, or one tag key/value pair", map[string]any{"view": map[string]any{"type": "string"}, "resource_type": map[string]any{"type": "string"}, "resource_id": map[string]any{"type": "string"}, "resource_name": map[string]any{"type": "string"}, "resource_group_id": map[string]any{"type": "string"}, "tag_key": map[string]any{"type": "string"}, "tag_value": map[string]any{"type": "string"}, "region": map[string]any{"type": "string"}})}
+	operations = append(operations, regionalDiskOperations(a.Provider())...)
+	operations = append(operations, operation(provider.AlibabaSecurityGroupRulesOperation, model.ProviderAlibaba, "ecs", "Describe one Alibaba ECS security group's rules using provider pagination", detailParameters("security_group_id")))
+	storage := operation(provider.AlibabaBucketAccessOperation, model.ProviderAlibaba, "oss", "Verify one owned OSS bucket and read ACL, policy status and account/bucket public access block", detailParameters("bucket_name"))
+	storage.RequestsPerRead = alibabaOSSReadRequests
+	operations = append(operations, storage, objectACLOperation(a.Provider()))
 	operations = append(operations, nativeProductOperations(model.ProviderAlibaba, "resourcecenter")...)
 	operations = append(operations, instanceDetailOperations(model.ProviderAlibaba)...)
+	operations = append(operations, regionalAuditOperation(a.Provider()), alibabaACKAuditSpec(), alibabaControlPlaneOperation(), regionalDatabaseSecurityOperation(a.Provider()))
+	operations = append(operations, alibabaPostgresHBASpec())
+	operations = append(operations, alibabaRAMOperations()...)
 	return append(operations, deepDetailOperations(model.ProviderAlibaba)...)
 }
 func (a *alibabaAdapter) Readiness(context.Context) model.ProfileStatus {
 	return readiness(a.name, model.ProviderAlibaba, a.profile, []string{"ALIBABA_CLOUD_ACCESS_KEY_ID", "ALIBABA_CLOUD_ACCESS_KEY_SECRET"})
 }
 func (a *alibabaAdapter) Query(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
+	if req.Source == model.SourceAuditPosture {
+		return a.queryAuditPosture(ctx, req)
+	}
+	if req.Source == model.SourceStorageAccess {
+		return a.scanOSSAccess(ctx, req)
+	}
+	if req.Source == model.SourceNetworkRules {
+		target, err := newGroupRuleTarget(a, a.profile, "ecs", provider.AlibabaSecurityGroupRulesOperation, req.Region, req.Accounts)
+		if err != nil {
+			return provider.Page{}, err
+		}
+		return target.query(ctx, req, a.openGroupRules)
+	}
 	if req.Source == model.SourceMetrics {
 		return a.queryMetrics(ctx, req)
 	}
@@ -75,6 +106,44 @@ func (a *alibabaAdapter) Query(ctx context.Context, req provider.QueryRequest) (
 	return page, err
 }
 func (a *alibabaAdapter) NativeRead(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {
+	if req.Operation == alibabaACKAuditOperation || req.Operation == provider.AlibabaACKControlPlaneOperation {
+		return a.readACKAudit(ctx, req)
+	}
+	if req.Operation == alibabaRolePoliciesOperation || req.Operation == alibabaPolicyVersionOperation {
+		for _, op := range alibabaRAMOperations() {
+			if op.Name == req.Operation {
+				return a.readRAMEvidence(ctx, req, op)
+			}
+		}
+	}
+	if req.Operation == alibabaPostgresHBAOperation {
+		return a.evaluatePostgresHBA(ctx, req)
+	}
+	if req.Operation == provider.AlibabaDiskPostureOperation || req.Operation == provider.AlibabaSnapshotPostureOperation {
+		return a.readRegionalDisk(ctx, req)
+	}
+	if req.Operation == provider.AlibabaDatabaseSecurityOperation {
+		return a.readDatabaseSecurity(ctx, req)
+	}
+	if req.Operation == alibabaAuditOperation {
+		return a.readTrailAudit(ctx, req)
+	}
+	if req.Operation == provider.AlibabaBucketAccessOperation {
+		return a.readOSSAccess(ctx, req)
+	}
+	if req.Operation == provider.AlibabaObjectACLOperation {
+		return a.readOSSObjectACL(ctx, req)
+	}
+	if req.Operation == provider.AlibabaSecurityGroupRulesOperation {
+		if req.Limit != 0 && (req.Limit < 10 || req.Limit > 1000) {
+			return provider.Page{}, &provider.Error{Code: "invalid_parameter", Operation: req.Operation, Message: "Alibaba ECS security group rules require a page size between 10 and 1000"}
+		}
+		target, err := newGroupRuleTarget(a, a.profile, "ecs", provider.AlibabaSecurityGroupRulesOperation, req.Region, nil)
+		if err != nil {
+			return provider.Page{}, err
+		}
+		return target.native(ctx, req, true, a.openGroupRules)
+	}
 	if detail, ok := instanceDetailFor(model.ProviderAlibaba, req.Operation); ok {
 		return a.describeInstanceAttribute(ctx, req, detail)
 	}
@@ -173,6 +242,7 @@ func (a *alibabaAdapter) search(ctx context.Context, view string, filters map[st
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "authentication_error", Operation: alibabaResourcesOperation, Message: err.Error()}
 	}
+	client.SetTransport(setupContextTransport{ctx, http.DefaultTransport})
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
@@ -240,6 +310,7 @@ func (a *alibabaAdapter) search(ctx context.Context, view string, filters map[st
 func newAlibabaSearchResourcesRequest() *aliresource.SearchResourcesRequest {
 	request := aliresource.CreateSearchResourcesRequest()
 	// Resource Center is global. Avoid the SDK's invalid regional TLS endpoint.
+	request.Scheme = "https"
 	request.SetDomain("resourcecenter.aliyuncs.com")
 	return request
 }

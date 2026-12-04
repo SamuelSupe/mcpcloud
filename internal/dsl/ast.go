@@ -9,18 +9,20 @@ import (
 )
 
 type Query struct {
-	Source        model.Source  `json:"source"`
-	Scope         Scope         `json:"scope,omitempty"`
-	Filter        Expr          `json:"-"`
-	FilterText    string        `json:"filter,omitempty"`
-	Range         *TimeRange    `json:"range,omitempty"`
-	Step          time.Duration `json:"step,omitempty"`
-	IncludeNative bool          `json:"include_native,omitempty"`
-	Fields        []string      `json:"fields,omitempty"`
-	Aggregates    []Aggregate   `json:"aggregates,omitempty"`
-	GroupBy       []string      `json:"group_by,omitempty"`
-	Sort          []SortField   `json:"sort,omitempty"`
-	Limit         int           `json:"limit"`
+	Source         model.Source  `json:"source"`
+	Scope          Scope         `json:"scope,omitempty"`
+	Filter         Expr          `json:"-"`
+	FilterText     string        `json:"filter,omitempty"`
+	Range          *TimeRange    `json:"range,omitempty"`
+	Step           time.Duration `json:"step,omitempty"`
+	IncludeNative  bool          `json:"include_native,omitempty"`
+	IncludeBackups bool          `json:"include_backups,omitempty"`
+	IncludePosture bool          `json:"include_posture,omitempty"`
+	Fields         []string      `json:"fields,omitempty"`
+	Aggregates     []Aggregate   `json:"aggregates,omitempty"`
+	GroupBy        []string      `json:"group_by,omitempty"`
+	Sort           []SortField   `json:"sort,omitempty"`
+	Limit          int           `json:"limit"`
 }
 
 type Scope struct {

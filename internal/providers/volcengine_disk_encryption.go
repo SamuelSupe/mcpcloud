@@ -1,0 +1,193 @@
+package providers
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/volcengine/volcengine-go-sdk/service/cloudcontrol"
+	"github.com/volcengine/volcengine-go-sdk/service/kms"
+	"github.com/volcengine/volcengine-go-sdk/volcengine/session"
+
+	"mcpcloud/internal/provider"
+)
+
+func (r regionalDiskRead) collectVolcengineDiskEncryption(ctx context.Context, req provider.NativeRequest, page *provider.Page, row map[string]any, resourceType, directKey string, sess *session.Session, signed volcengineGroupRuleClient) {
+	attrs := row["attributes"].(map[string]any)
+	evidence := attrs["evidence"].(map[string]any)
+	fail := func(err error) {
+		page.Incomplete = auditReadIssue(r.operation.Name, r.id, "could not verify EBS encryption through CloudControl", err)
+		if _, direct := attrs["encrypted"]; direct {
+			evidence["encryption_key_manager"] = storageEvidenceState(page.Incomplete)
+		} else {
+			evidence["encrypted"] = storageEvidenceState(page.Incomplete)
+		}
+	}
+	if req.RequestBudget > 0 && page.Requests >= req.RequestBudget {
+		fail(&provider.Error{Code: "query_budget_exceeded"})
+		return
+	}
+	page.Requests++
+	resource, err := cloudcontrol.New(sess).GetResourceWithContext(ctx, &cloudcontrol.GetResourceInput{
+		Identifier: &r.id, TypeName: &resourceType,
+	})
+	if err != nil {
+		fail(signed.apiError(ctx, err))
+		return
+	}
+	if resource == nil || deref(resource.TypeName) != resourceType || resource.ResourceDescription == nil ||
+		deref(resource.ResourceDescription.Identifier) != r.id ||
+		(resource.Metadata != nil && resource.Metadata.Region != "" && resource.Metadata.Region != r.target.region) {
+		fail(r.target.invalidResponse("CloudControl returned a different resource type, identity, or region"))
+		return
+	}
+	raw := deref(resource.ResourceDescription.Properties)
+	var fields *struct {
+		VolumeId, SnapshotId, KmsKeyId string
+		Encrypted                      *bool
+	}
+	if len(raw) == 0 || len(raw) > 128<<10 || json.Unmarshal([]byte(raw), &fields) != nil || fields == nil {
+		fail(r.target.invalidResponse("CloudControl did not return valid resource properties"))
+		return
+	}
+	if (r.kind == "disk" && fields.VolumeId != "" && fields.VolumeId != r.id) ||
+		(r.kind == "snapshot" && fields.SnapshotId != "" && fields.SnapshotId != r.id) {
+		fail(r.target.invalidResponse("CloudControl encryption properties refer to a different resource"))
+		return
+	}
+	if directKey != "" {
+		if fields.KmsKeyId != "" && fields.KmsKeyId != directKey {
+			fail(r.target.invalidResponse("EBS and CloudControl returned conflicting key references"))
+			return
+		}
+		fields.KmsKeyId = directKey
+	}
+	if direct, ok := attrs["encrypted"].(bool); ok {
+		if fields.Encrypted != nil && *fields.Encrypted != direct {
+			fail(r.target.invalidResponse("EBS and CloudControl returned conflicting encryption flags"))
+			return
+		}
+		fields.Encrypted = &direct
+	}
+	if fields.Encrypted != nil {
+		attrs["encrypted"], evidence["encrypted"] = *fields.Encrypted, "collected"
+		if !*fields.Encrypted {
+			evidence["encryption_key_manager"] = "not_applicable"
+			return
+		}
+	}
+	if fields.Encrypted == nil || fields.KmsKeyId == "" {
+		if req.RequestBudget > 0 && page.Requests >= req.RequestBudget {
+			page.Incomplete = auditReadIssue(r.operation.Name, r.id, "could not check the CloudControl encryption schema", &provider.Error{Code: "query_budget_exceeded"})
+			evidence["encryption_schema"] = "unavailable"
+			return
+		}
+		page.Requests++
+		schema, err := r.readVolcengineEncryptionSchema(ctx, resourceType, sess, signed)
+		if err != nil {
+			page.Incomplete = auditReadIssue(r.operation.Name, r.id, "could not check the CloudControl encryption schema", err)
+			evidence["encryption_schema"] = storageEvidenceState(page.Incomplete)
+			return
+		}
+		attrs["encryption_schema"], evidence["encryption_schema"] = schema, "collected"
+		return
+	}
+	attrs["encryption_key_reference_present"] = true
+	r.verifyVolcengineEBSKey(ctx, req, page, row, fields.KmsKeyId, sess, signed)
+}
+
+func (r regionalDiskRead) verifyVolcengineEBSKey(ctx context.Context, req provider.NativeRequest, page *provider.Page, row map[string]any, key string, sess *session.Session, signed volcengineGroupRuleClient) {
+	attrs := row["attributes"].(map[string]any)
+	evidence := attrs["evidence"].(map[string]any)
+	if key == "managed_ebs_key" {
+		attrs["encryption_key_manager"], evidence["encryption_key_manager"] = "platform", "collected"
+		return
+	}
+	if !cloudKMSUUID.MatchString(key) {
+		return
+	}
+	r.collectKeyManager(req, page, row, key, 1, func() (string, int, error) {
+		result, err := kms.New(sess).DescribeKeyWithContext(ctx, &kms.DescribeKeyInput{KeyID: &key})
+		if err != nil {
+			return "", 1, signed.apiError(ctx, err)
+		}
+		if result == nil || result.Key == nil || deref(result.Key.ID) != key || deref(result.Key.KeyName) == "" ||
+			(result.Metadata != nil && result.Metadata.Region != "" && result.Metadata.Region != r.target.region) {
+			return "", 1, r.target.invalidResponse("Volcengine KMS did not confirm the bound key and region")
+		}
+		name := deref(result.Key.KeyName)
+		trn := deref(result.Key.Trn)
+		prefix := "trn:kms:" + r.target.region + ":" + r.target.account + ":keyrings/"
+		path, ok := strings.CutPrefix(trn, prefix)
+		ring, keyName, valid := strings.Cut(path, "/keys/")
+		if trn != "" && (!ok || !valid || keyName != name || !volcKeyringName.MatchString(ring)) {
+			return "", 1, r.target.invalidResponse("KMS returned a key outside the bound scope")
+		}
+		if trn == "" {
+			return "", 1, r.target.invalidResponse("KMS omitted the keyring reference")
+		}
+		if req.RequestBudget > 0 && page.Requests+2 > req.RequestBudget {
+			return "", 1, &provider.Error{Code: "query_budget_exceeded", Operation: req.Operation}
+		}
+		response, err := kms.New(sess).QueryKeyringWithContext(ctx, &kms.QueryKeyringInput{KeyringName: &ring})
+		if err != nil {
+			return "", 2, signed.apiError(ctx, err)
+		}
+		if response == nil || response.Keyring == nil || deref(response.Keyring.TRN) != prefix+ring || deref(response.Keyring.KeyringName) != ring ||
+			(response.Metadata != nil && response.Metadata.Region != "" && response.Metadata.Region != r.target.region) {
+			return "", 2, r.target.invalidResponse("KMS did not confirm the referenced keyring")
+		}
+		switch t := deref(response.Keyring.KeyringType); t {
+		case "CustomKeyring":
+			attrs["encryption_keyring_type"] = t
+			return "customer", 2, nil
+		case "ManagedKeyring":
+			attrs["encryption_keyring_type"] = t
+			return "platform", 2, nil
+		case "ServiceKeyring":
+			attrs["encryption_keyring_type"] = t
+			if name == "managed_ebs_key" {
+				return "platform", 2, nil
+			}
+		}
+		return "", 2, nil
+	})
+}
+
+func (r regionalDiskRead) readVolcengineEncryptionSchema(ctx context.Context, resourceType string, sess *session.Session, signed volcengineGroupRuleClient) (map[string]string, error) {
+	result, err := cloudcontrol.New(sess).DescribeResourceTypeWithContext(ctx, &cloudcontrol.DescribeResourceTypeInput{TypeName: &resourceType})
+	if err != nil {
+		return nil, signed.apiError(ctx, err)
+	}
+	if result == nil || deref(result.TypeName) != resourceType ||
+		(result.Metadata != nil && result.Metadata.Region != "" && result.Metadata.Region != r.target.region) {
+		return nil, r.target.invalidResponse("CloudControl returned a different schema type or region")
+	}
+	var schema struct {
+		TypeName            string
+		WriteOnlyProperties []string
+		Properties          map[string]struct{ Type string }
+	}
+	raw, err := json.Marshal(result.Schema)
+	if err != nil || len(raw) > 256<<10 || json.Unmarshal(raw, &schema) != nil || schema.TypeName != resourceType || schema.Properties == nil {
+		return nil, r.target.invalidResponse("CloudControl returned an invalid resource type schema")
+	}
+	column := func(name, expectedType string) string {
+		property, present := schema.Properties[name]
+		switch {
+		case !present:
+			return "not_declared"
+		case slices.Contains(schema.WriteOnlyProperties, "/properties/"+name):
+			return "write_only"
+		case property.Type != expectedType:
+			return "type_mismatch"
+		default:
+			return "readable"
+		}
+	}
+	return map[string]string{"encrypted": column("Encrypted", "boolean"), "kms_key_reference": column("KmsKeyId", "string")}, nil
+}
+
+var volcKeyringName = regexp.MustCompile(`^[A-Za-z0-9_-]{2,31}$`)

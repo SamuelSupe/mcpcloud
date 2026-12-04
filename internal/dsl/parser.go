@@ -25,6 +25,7 @@ func Parse(input string, now time.Time) (Query, error) {
 	if !validSource(q.Source) {
 		return Query{}, fmt.Errorf("unsupported source %q", q.Source)
 	}
+	var filterStages []string
 	seen := map[string]bool{}
 	for _, segment := range segments[1:] {
 		stage := strings.TrimSpace(segment)
@@ -32,10 +33,14 @@ func Parse(input string, now time.Time) (Query, error) {
 		if name == "" {
 			return Query{}, fmt.Errorf("empty pipeline stage")
 		}
-		if name != "where" && seen[name] {
+		key := name
+		if name == "include" {
+			key += " " + strings.TrimSpace(rest)
+		}
+		if name != "where" && seen[key] {
 			return Query{}, fmt.Errorf("stage %q may only appear once", name)
 		}
-		seen[name] = true
+		seen[key] = true
 		switch name {
 		case "scope":
 			q.Scope, err = parseScope(rest)
@@ -48,11 +53,7 @@ func Parse(input string, now time.Time) (Query, error) {
 				} else {
 					q.Filter = LogicalExpr{Operator: "and", Left: q.Filter, Right: expression}
 				}
-				if q.FilterText == "" {
-					q.FilterText = strings.TrimSpace(rest)
-				} else {
-					q.FilterText += " and " + strings.TrimSpace(rest)
-				}
+				filterStages = append(filterStages, strings.TrimSpace(rest))
 			}
 		case "range":
 			q.Range, err = parseRange(rest, now)
@@ -62,10 +63,15 @@ func Parse(input string, now time.Time) (Query, error) {
 				err = fmt.Errorf("step must be positive")
 			}
 		case "include":
-			if strings.TrimSpace(rest) != "native" {
-				err = fmt.Errorf("include only supports native")
-			} else {
+			switch strings.TrimSpace(rest) {
+			case "native":
 				q.IncludeNative = true
+			case "backups":
+				q.IncludeBackups = true
+			case "posture":
+				q.IncludePosture = true
+			default:
+				err = fmt.Errorf("include supports native, backups or posture")
 			}
 		case "fields":
 			q.Fields, err = parseFields(rest)
@@ -81,6 +87,11 @@ func Parse(input string, now time.Time) (Query, error) {
 		if err != nil {
 			return Query{}, fmt.Errorf("%s: %w", name, err)
 		}
+	}
+	if len(filterStages) == 1 {
+		q.FilterText = filterStages[0]
+	} else if len(filterStages) > 1 {
+		q.FilterText = "(" + strings.Join(filterStages, ") and (") + ")"
 	}
 	if err := Validate(q); err != nil {
 		return Query{}, err

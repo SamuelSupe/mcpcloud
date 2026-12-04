@@ -8,6 +8,7 @@ import (
 
 	awsbase "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
@@ -41,7 +42,10 @@ func awsDirectOperations() []provider.Operation {
 		operation("aws.eks.list_nodegroups", model.ProviderAWS, "eks", "List nodegroup names for one exact EKS cluster.", detailParameters("cluster_name")),
 		operation("aws.eks.describe_nodegroup", model.ProviderAWS, "eks", "Read safe EKS nodegroup scaling and status metadata; no node IPs, labels, or kubeconfig.", detailParameters("cluster_name", "nodegroup_name")),
 	)
-	return ops
+	routes := operation("aws.ec2.describe_route_tables", model.ProviderAWS, "ec2", "List route tables, subnet associations and routes in one VPC", detailParameters("vpc_id"))
+	interfaces := operation("aws.ec2.describe_network_interfaces", model.ProviderAWS, "ec2", "List network interfaces, addresses and associations in one VPC", detailParameters("vpc_id"))
+	routes.RequestsPerRead, interfaces.RequestsPerRead = 2, 2
+	return append(ops, routes, interfaces)
 }
 
 func (a *awsAdapter) readDirectInventory(ctx context.Context, req provider.NativeRequest, op provider.Operation) (provider.Page, error) {
@@ -97,6 +101,27 @@ func (a *awsAdapter) readDirectInventory(ctx context.Context, req provider.Nativ
 	cfg, err := a.sdkConfig(ctx, region, op.Name)
 	if err != nil {
 		return provider.Page{}, attributeInstanceDetailError(err, op.Name)
+	}
+	if op.Name == "aws.ec2.describe_route_tables" || op.Name == "aws.ec2.describe_network_interfaces" {
+		vpc, err := awsDirectIdentifier(req, "vpc_id")
+		if err != nil || !strings.HasPrefix(vpc, "vpc-") {
+			return fail("an exact VPC identifier is required")
+		}
+		cursor := networkRuleCursor{Profile: a.name, Scope: account + "/" + vpc, Region: region, Operation: op.Name}
+		req.PageToken, err = cursor.decode(req.PageToken)
+		if err != nil {
+			return provider.Page{}, err
+		}
+		if req.RequestBudget == 1 {
+			return provider.Page{}, &provider.Error{Code: "query_budget_exceeded", Operation: op.Name, Message: "network inventory requires caller verification and one EC2 request"}
+		}
+		if err := verifyAWSCallerAccount(ctx, cfg, account, op.Name); err != nil {
+			return provider.Page{Requests: 1}, err
+		}
+		page, err := a.fetchDirectInventory(ctx, cfg, req, region, account, int32(limit))
+		page.Requests = 2
+		page.NextToken = cursor.encode(page.NextToken)
+		return page, err
 	}
 	return a.fetchDirectInventory(ctx, cfg, req, region, account, int32(limit))
 }
@@ -186,6 +211,56 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 				r["attributes"] = map[string]any{"vpc_id": awsbase.ToString(v.VpcId)}
 				page.Rows = append(page.Rows, r)
 			}
+		}
+	case "aws.ec2.describe_route_tables":
+		vpc := req.Params["vpc_id"].(string)
+		out, err := client.DescribeRouteTables(ctx, &ec2.DescribeRouteTablesInput{MaxResults: &limit, NextToken: token, Filters: []ec2types.Filter{{Name: awsbase.String("vpc-id"), Values: []string{vpc}}, {Name: awsbase.String("owner-id"), Values: []string{account}}}})
+		if err != nil {
+			return page, awsReadError(ctx, req.Operation, "EC2 route tables", err)
+		}
+		page.NextToken = awsbase.ToString(out.NextToken)
+		for _, table := range out.RouteTables {
+			if awsbase.ToString(table.VpcId) != vpc || awsbase.ToString(table.OwnerId) != account {
+				return provider.Page{Requests: 1}, invalidDatabaseResponse(req.Operation, "EC2 returned a route table outside the selected VPC and account")
+			}
+			r := row(awsbase.ToString(table.RouteTableId), "ec2", "AWS::EC2::RouteTable", "network", "route_table")
+			associations := make([]map[string]any, 0, len(table.Associations))
+			for _, association := range table.Associations {
+				associations = append(associations, map[string]any{"subnet_id": awsbase.ToString(association.SubnetId), "gateway_id": awsbase.ToString(association.GatewayId), "main": databaseField(association.Main)})
+			}
+			routes := make([]map[string]string, 0, len(table.Routes))
+			for _, route := range table.Routes {
+				routes = append(routes, map[string]string{"destination_cidr": awsbase.ToString(route.DestinationCidrBlock), "destination_ipv6_cidr": awsbase.ToString(route.DestinationIpv6CidrBlock), "destination_prefix_list_id": awsbase.ToString(route.DestinationPrefixListId), "gateway_id": awsbase.ToString(route.GatewayId), "nat_gateway_id": awsbase.ToString(route.NatGatewayId), "network_interface_id": awsbase.ToString(route.NetworkInterfaceId), "state": string(route.State), "origin": string(route.Origin)})
+			}
+			r["attributes"] = map[string]any{"vpc_id": vpc, "associations": associations, "routes": routes}
+			page.Rows = append(page.Rows, r)
+		}
+	case "aws.ec2.describe_network_interfaces":
+		vpc := req.Params["vpc_id"].(string)
+		out, err := client.DescribeNetworkInterfaces(ctx, &ec2.DescribeNetworkInterfacesInput{MaxResults: &limit, NextToken: token, Filters: []ec2types.Filter{{Name: awsbase.String("vpc-id"), Values: []string{vpc}}, {Name: awsbase.String("owner-id"), Values: []string{account}}}})
+		if err != nil {
+			return page, awsReadError(ctx, req.Operation, "EC2 network interfaces", err)
+		}
+		page.NextToken = awsbase.ToString(out.NextToken)
+		for _, nic := range out.NetworkInterfaces {
+			if awsbase.ToString(nic.VpcId) != vpc || awsbase.ToString(nic.OwnerId) != account {
+				return provider.Page{Requests: 1}, invalidDatabaseResponse(req.Operation, "EC2 returned an interface outside the selected VPC and account")
+			}
+			r := row(awsbase.ToString(nic.NetworkInterfaceId), "ec2", "AWS::EC2::NetworkInterface", "network", "network_interface")
+			attrs := r["attributes"].(map[string]any)
+			attrs["vpc_id"], attrs["subnet_id"], attrs["private_ip"] = vpc, awsbase.ToString(nic.SubnetId), awsbase.ToString(nic.PrivateIpAddress)
+			if nic.Attachment != nil {
+				attrs["instance_id"] = awsbase.ToString(nic.Attachment.InstanceId)
+			}
+			if nic.Association != nil {
+				attrs["public_ip"], attrs["allocation_id"] = awsbase.ToString(nic.Association.PublicIp), awsbase.ToString(nic.Association.AllocationId)
+			}
+			groups := make([]string, 0, len(nic.Groups))
+			for _, group := range nic.Groups {
+				groups = append(groups, awsbase.ToString(group.GroupId))
+			}
+			setRelated(r, "security_group_ids", groups)
+			page.Rows = append(page.Rows, r)
 		}
 	case "aws.ec2.describe_addresses":
 		var out *ec2.DescribeAddressesOutput
@@ -296,6 +371,11 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 					r["state"] = string(v.State.Code)
 				}
 				r["attributes"] = map[string]any{"dns_name": awsbase.ToString(v.DNSName), "vpc_id": awsbase.ToString(v.VpcId), "scheme": string(v.Scheme), "type": string(v.Type), "security_group_ids": v.SecurityGroups}
+				var subnets []string
+				for _, zone := range v.AvailabilityZones {
+					subnets = append(subnets, awsbase.ToString(zone.SubnetId))
+				}
+				setRelated(r, "subnet_ids", subnets)
 				page.Rows = append(page.Rows, r)
 			}
 		}

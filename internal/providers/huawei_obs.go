@@ -12,6 +12,7 @@ import (
 	"mcpcloud/internal/model"
 	"mcpcloud/internal/provider"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -103,28 +104,9 @@ func (a *huaweiAdapter) listHuaweiOBSBuckets(ctx context.Context, r provider.Nat
 }
 
 func (a *huaweiAdapter) fetchHuaweiOBSBuckets(ctx context.Context, operation, kind string) ([]huaweiOBSBucket, error) {
-	ak := envValue(a.profile, "HUAWEICLOUD_SDK_AK", "HUAWEICLOUD_SDK_AK")
-	sk := envValue(a.profile, "HUAWEICLOUD_SDK_SK", "HUAWEICLOUD_SDK_SK")
-	if ak == "" || sk == "" {
-		return nil, &provider.Error{Code: "missing_credentials", Operation: operation, Message: "Huawei Cloud credential environment variables are not set"}
-	}
-	date := time.Now().UTC().Format(http.TimeFormat)
-	securityToken := envValue(a.profile, "HUAWEICLOUD_SDK_SECURITY_TOKEN", "HUAWEICLOUD_SDK_SECURITY_TOKEN")
-	canonicalHeaders := "x-obs-bucket-type:" + kind + "\n"
-	if securityToken != "" {
-		canonicalHeaders += "x-obs-security-token:" + securityToken + "\n"
-	}
-	mac := hmac.New(sha1.New, []byte(sk))
-	_, _ = mac.Write([]byte("GET\n\n\n" + date + "\n" + canonicalHeaders + "/"))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, huaweiOBSEndpoint, nil)
+	req, err := a.newHuaweiOBSRequest(ctx, operation, "", "", "", "", kind)
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Date", date)
-	req.Header.Set("Authorization", "OBS "+ak+":"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
-	req.Header.Set("x-obs-bucket-type", kind)
-	if securityToken != "" {
-		req.Header.Set("x-obs-security-token", securityToken)
 	}
 	resp, err := huaweiOBSHTTPClient(ctx).Do(req)
 	if err != nil {
@@ -253,29 +235,9 @@ type huaweiOBSStorageInfo struct {
 }
 
 func (a *huaweiAdapter) fetchHuaweiOBSStorageInfo(ctx context.Context, operation, bucketName, region string) (huaweiOBSStorageInfo, error) {
-	ak := envValue(a.profile, "HUAWEICLOUD_SDK_AK", "HUAWEICLOUD_SDK_AK")
-	sk := envValue(a.profile, "HUAWEICLOUD_SDK_SK", "HUAWEICLOUD_SDK_SK")
-	if ak == "" || sk == "" {
-		return huaweiOBSStorageInfo{}, &provider.Error{Code: "missing_credentials", Operation: operation, Message: "Huawei Cloud credential environment variables are not set"}
-	}
-	date := time.Now().UTC().Format(http.TimeFormat)
-	canonicalResource := "/" + bucketName + "/?storageinfo"
-	securityToken := envValue(a.profile, "HUAWEICLOUD_SDK_SECURITY_TOKEN", "HUAWEICLOUD_SDK_SECURITY_TOKEN")
-	canonicalHeaders := ""
-	if securityToken != "" {
-		canonicalHeaders = "x-obs-security-token:" + securityToken + "\n"
-	}
-	mac := hmac.New(sha1.New, []byte(sk))
-	_, _ = mac.Write([]byte("GET\n\n\n" + date + "\n" + canonicalHeaders + canonicalResource))
-	endpoint := "https://" + bucketName + ".obs." + region + ".myhuaweicloud.com/?storageinfo"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := a.newHuaweiOBSRequest(ctx, operation, bucketName, region, "", "storageinfo", "")
 	if err != nil {
 		return huaweiOBSStorageInfo{}, err
-	}
-	req.Header.Set("Date", date)
-	req.Header.Set("Authorization", "OBS "+ak+":"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
-	if securityToken != "" {
-		req.Header.Set("x-obs-security-token", securityToken)
 	}
 	response, err := huaweiOBSHTTPClient(ctx).Do(req)
 	if err != nil {
@@ -290,6 +252,48 @@ func (a *huaweiAdapter) fetchHuaweiOBSStorageInfo(ctx context.Context, operation
 		return huaweiOBSStorageInfo{}, &provider.Error{Code: "huawei_api_error", Operation: operation, Message: fmt.Sprintf("OBS storage statistics returned HTTP %d", response.StatusCode)}
 	}
 	return parseHuaweiOBSStorageInfo(body)
+}
+
+func (a *huaweiAdapter) newHuaweiOBSRequest(ctx context.Context, operation, bucket, region, object, subresource, kind string) (*http.Request, error) {
+	ak := envValue(a.profile, "HUAWEICLOUD_SDK_AK", "HUAWEICLOUD_SDK_AK")
+	sk := envValue(a.profile, "HUAWEICLOUD_SDK_SK", "HUAWEICLOUD_SDK_SK")
+	if ak == "" || sk == "" {
+		return nil, &provider.Error{Code: "missing_credentials", Operation: operation, Message: "Huawei Cloud credential environment variables are not set"}
+	}
+	date := time.Now().UTC().Format(http.TimeFormat)
+	endpoint, canonicalResource := huaweiOBSEndpoint, "/"
+	if bucket != "" {
+		path := "/" + object
+		target := url.URL{Scheme: "https", Host: bucket + ".obs." + region + ".myhuaweicloud.com", Path: path, RawQuery: subresource}
+		endpoint = target.String()
+		canonicalResource = "/" + bucket + path
+		if subresource != "" {
+			canonicalResource += "?" + subresource
+		}
+	}
+	securityToken := envValue(a.profile, "HUAWEICLOUD_SDK_SECURITY_TOKEN", "HUAWEICLOUD_SDK_SECURITY_TOKEN")
+	canonicalHeaders := ""
+	if kind != "" {
+		canonicalHeaders += "x-obs-bucket-type:" + kind + "\n"
+	}
+	if securityToken != "" {
+		canonicalHeaders += "x-obs-security-token:" + securityToken + "\n"
+	}
+	mac := hmac.New(sha1.New, []byte(sk))
+	_, _ = mac.Write([]byte("GET\n\n\n" + date + "\n" + canonicalHeaders + canonicalResource))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Date", date)
+	req.Header.Set("Authorization", "OBS "+ak+":"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	if kind != "" {
+		req.Header.Set("x-obs-bucket-type", kind)
+	}
+	if securityToken != "" {
+		req.Header.Set("x-obs-security-token", securityToken)
+	}
+	return req, nil
 }
 
 func parseHuaweiOBSStorageInfo(body []byte) (huaweiOBSStorageInfo, error) {

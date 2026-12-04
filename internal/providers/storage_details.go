@@ -3,17 +3,20 @@ package providers
 import (
 	"context"
 	"fmt"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"mcpcloud/internal/model"
+	"mcpcloud/internal/provider"
 )
 
 func init() {
-	deepDetailCatalog[model.ProviderAzure] = append(deepDetailCatalog[model.ProviderAzure], deepDetailSpec{operation: "azure.storage.blob_containers.get", service: "storage", domain: "storage", kind: "container", description: "Read Blob container management metadata without keys or object bodies", parameters: detailParameters("subscription_id", "resource_group", "account", "container"), required: []string{"subscription_id", "resource_group", "account", "container"}})
+	blobParams := publicIPv4DetailParameters("subscription_id", "resource_group", "account", "container")
+	deepDetailCatalog[model.ProviderAzure] = append(deepDetailCatalog[model.ProviderAzure], deepDetailSpec{operation: "azure.storage.blob_containers.get", service: "storage", domain: "storage", kind: "container", description: "Read Blob container access settings and optionally evaluate anonymous access from an external IPv4 address", parameters: blobParams, required: []string{"subscription_id", "resource_group", "account", "container"}})
 	deepDetailCatalog[model.ProviderGCP] = append(deepDetailCatalog[model.ProviderGCP], deepDetailSpec{operation: "gcp.storage.buckets.get", service: "storage", domain: "storage", kind: "bucket", description: "Read bucket metadata after verifying project ownership", parameters: detailParameters("project_id", "bucket"), required: []string{"project_id", "bucket"}})
+	deepDetailCatalog[model.ProviderGCP] = append(deepDetailCatalog[model.ProviderGCP], deepDetailSpec{operation: provider.GCPBucketAccessOperation, service: "storage", domain: "storage", kind: "bucket", description: "Read direct bucket access grants and settings after verifying explicit project ownership", parameters: detailParameters("project_id", "bucket"), required: []string{"project_id", "bucket"}})
 }
 
 func storageMetadata(detail map[string]any) map[string]any {
@@ -43,6 +46,13 @@ func (a *azureAdapter) readStorageDetail(ctx context.Context, req provider.Nativ
 	if err := validateDeepDetailRequest(spec, req); err != nil {
 		return provider.Page{}, err
 	}
+	if !storageAccessAllowed(a.profile, "microsoft.storage") {
+		return provider.Page{}, &provider.Error{Code: "scope_not_allowed", Operation: spec.operation, Message: "profile services must allow storage"}
+	}
+	sourceIP, err := publicIPv4DetailSource(req.Params, spec.operation)
+	if err != nil {
+		return provider.Page{}, err
+	}
 	sub, err := nativeIdentifier(req.Params, "subscription_id")
 	if err != nil {
 		return provider.Page{}, err
@@ -53,9 +63,12 @@ func (a *azureAdapter) readStorageDetail(ctx context.Context, req provider.Nativ
 	}
 	values := map[string]string{}
 	for _, k := range []string{"resource_group", "account", "container"} {
-		v, e := nativeIdentifier(req.Params, k)
+		v, e := nativeLiteral(req.Params, k)
 		if e != nil {
 			return provider.Page{}, e
+		}
+		if !validAzureStorageSegment(v) {
+			return provider.Page{}, &provider.Error{Code: "invalid_parameter", Operation: spec.operation, Message: k + " must be a single ARM path segment"}
 		}
 		values[k] = url.PathEscape(v)
 	}
@@ -63,24 +76,44 @@ func (a *azureAdapter) readStorageDetail(ctx context.Context, req provider.Nativ
 	if err != nil {
 		return provider.Page{}, err
 	}
-	accountEndpoint := "https://management.azure.com/subscriptions/" + url.PathEscape(sub) + "/resourceGroups/" + values["resource_group"] + "/providers/Microsoft.Storage/storageAccounts/" + values["account"] + "?api-version=2023-05-01"
-	var accountDetail map[string]any
-	if err = azureDetailGET(ctx, accountEndpoint, token, spec.operation, &accountDetail); err != nil {
-		return provider.Page{}, err
+	accountPath := "/subscriptions/" + url.PathEscape(sub) + "/resourceGroups/" + values["resource_group"] + "/providers/Microsoft.Storage/storageAccounts/" + values["account"]
+	accountID, _ := url.PathUnescape(accountPath)
+	var accountDetail azureStorageAccessResource
+	if err = azureDetailGET(ctx, azureStorageURL(accountPath), token, spec.operation, &accountDetail); err != nil {
+		return provider.Page{Requests: 1}, err
 	}
-	region, err := verifyAzureResourceRegion(stringValue(accountDetail["location"]), req.Region, a.profile.Regions, spec.operation)
+	if !strings.EqualFold(accountDetail.ID, accountID) {
+		return provider.Page{Requests: 1}, &provider.Error{Code: "invalid_provider_response", Operation: spec.operation, Message: "ARM returned a different storage account"}
+	}
+	region, err := verifyAzureResourceRegion(storageRegion(accountDetail.Location), req.Region, a.profile.Regions, spec.operation)
 	if err != nil {
-		return provider.Page{}, err
+		return provider.Page{Requests: 1}, err
 	}
-	endpoint := "https://management.azure.com/subscriptions/" + url.PathEscape(sub) + "/resourceGroups/" + values["resource_group"] + "/providers/Microsoft.Storage/storageAccounts/" + values["account"] + "/blobServices/default/containers/" + values["container"] + "?api-version=2023-05-01"
+	if req.RequestBudget == 1 {
+		return provider.Page{Requests: 1}, &provider.Error{Code: "query_budget_exceeded", Operation: spec.operation, Message: "reading account and container settings requires two provider requests"}
+	}
+	endpoint := azureStorageURL(accountPath + azureContainersPath + "/" + values["container"])
 	detail := map[string]any{}
 	if err = azureDetailGET(ctx, endpoint, token, spec.operation, &detail); err != nil {
-		return provider.Page{}, err
+		return provider.Page{Requests: 2}, err
 	}
 	if stringValue(detail["id"]) == "" {
-		return provider.Page{}, deepNotFound(spec.operation, spec.kind)
+		return provider.Page{Requests: 2}, deepNotFound(spec.operation, spec.kind)
 	}
-	page := storageRow(a.Provider(), a.name, sub, region, stringValue(detail["id"]), stringValue(detail["name"]), "container", detail)
+	id, name := stringValue(detail["id"]), stringValue(detail["name"])
+	requestedContainer, _ := url.PathUnescape(values["container"])
+	if !strings.EqualFold(name, requestedContainer) || !azureStorageContainerID(accountID, id, name) {
+		return provider.Page{Requests: 2}, &provider.Error{Code: "invalid_provider_response", Operation: spec.operation, Message: "ARM returned a different Blob container"}
+	}
+	page := storageRow(a.Provider(), a.name, sub, region, id, name, "container", detail)
+	props, _ := detail["properties"].(map[string]any)
+	attrs := page.Rows[0]["attributes"].(map[string]any)
+	if !azureStorageAccessAttributes(attrs, accountDetail, props) {
+		page.Incomplete = storageAccessIssue(spec.operation, id, "ARM did not report sufficient Blob access settings", nil)
+	}
+	if sourceIP.IsValid() {
+		evaluateAzurePublicBlobSource(attrs, accountDetail.Properties, sourceIP)
+	}
 	page.Requests = 2
 	return page, nil
 }

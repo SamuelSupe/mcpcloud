@@ -225,8 +225,8 @@ func (c Config) Validate() error {
 func validateOptions(name string, provider model.Provider, options map[string]string) error {
 	allowed := map[model.Provider]map[string]bool{
 		model.ProviderAWS:        {},
-		model.ProviderGCP:        {"asset_scope": true, "billing_table": true, "billing_project": true, "billing_location": true},
-		model.ProviderAzure:      {},
+		model.ProviderGCP:        {"asset_scope": true, "audit_folder_ids": true, "billing_table": true, "billing_project": true, "billing_location": true},
+		model.ProviderAzure:      {"audit_management_group_ids": true},
 		model.ProviderAlibaba:    {"resource_view": true},
 		model.ProviderHuawei:     {"billing_site": true},
 		model.ProviderTencent:    {"resource_view_id": true, "billing_currency": true, "resource_mode": true, "billing_source": true},
