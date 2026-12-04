@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk"
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/requests"
 	aliresource "github.com/aliyun/alibaba-cloud-sdk-go/services/resourcecenter"
 
@@ -232,7 +233,8 @@ func (a *alibabaAdapter) client() (*aliresource.Client, error) {
 		}
 		return aliresource.NewClientWithAccessKey(region, access, secret)
 	}
-	return aliresource.NewClient()
+	// The no-argument SDK constructor panics. A nil credential selects the SDK default chain.
+	return aliresource.NewClientWithOptions(region, sdk.NewConfig(), nil)
 }
 func (a *alibabaAdapter) search(ctx context.Context, view string, filters map[string][]string, pageToken string, limit int) (provider.Page, error) {
 	if err := ctx.Err(); err != nil {
