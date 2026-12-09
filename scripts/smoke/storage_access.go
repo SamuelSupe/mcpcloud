@@ -162,7 +162,7 @@ func cliStorageAccessSmoke(dir string, run func(...string) *exec.Cmd) error {
 	}
 	const query = `storage_access | scope profile in ("storage-smoke")`
 	result, err := read(1, "query", query)
-	if err != nil || result.Status != "partial" || !result.Stats.Truncated || result.Stats.Requests != 23 || len(result.Rows) != 5 ||
+	if err != nil || result.Status != "partial" || !result.Stats.Truncated || result.Stats.Requests != 19 || len(result.Rows) != 5 ||
 		len(result.Errors) != 1 || result.Errors[0].Code != "permission_denied" || result.Errors[0].ResourceID != "bucket-denied" {
 		return fmt.Errorf("storage scan did not retain all pages and report the denied policy: %+v, %v", result, err)
 	}

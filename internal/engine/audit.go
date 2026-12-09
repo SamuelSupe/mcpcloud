@@ -84,12 +84,12 @@ func safeAuditCode(value string) string {
 	if value == "" {
 		return "provider_error"
 	}
-	if len(value) > 128 {
-		value = value[:128]
-	}
 	var result strings.Builder
-	result.Grow(len(value))
+	result.Grow(min(len(value), 128))
 	for _, char := range value {
+		if result.Len() >= 128 {
+			break
+		}
 		switch {
 		case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z', char >= '0' && char <= '9', char == '_', char == '-', char == '.', char == ':':
 			result.WriteRune(char)

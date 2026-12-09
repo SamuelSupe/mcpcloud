@@ -1,17 +1,19 @@
+//go:build !no_aws && !no_gcp && !no_azure && !no_alibaba && !no_huawei && !no_tencent && !no_volcengine
+
 package providers
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"reflect"
-	"testing"
-
 	"mcpcloud/internal/config"
 	"mcpcloud/internal/engine"
 	"mcpcloud/internal/model"
 	"mcpcloud/internal/provider"
+	"mcpcloud/internal/providers/shared"
+	"net/http"
+	"reflect"
+	"testing"
 )
 
 const ruleTestAccount = "123456789012"
@@ -89,7 +91,7 @@ func TestGroupNetworkRulesScanAcrossInventoryAndRulesPages(t *testing.T) {
 				}
 				request.Params = map[string]any{"security_group_id": "sg-two"}
 				before := len(fixture.calls)
-				if _, err := exec.NativeRead(context.Background(), "rules", request); !hasProviderErrorCode(err, "invalid_cursor") || len(fixture.calls) != before {
+				if _, err := exec.NativeRead(context.Background(), "rules", request); !shared.HasProviderErrorCode(err, "invalid_cursor") || len(fixture.calls) != before {
 					t.Fatalf("cross-group cursor accepted or contacted cloud: %v", err)
 				}
 				request.Params["security_group_id"] = "sg-one"
@@ -242,7 +244,7 @@ func (f *groupRulesFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func groupRuleTestResponse(r *http.Request, status int, payload string) *http.Response {
-	response := providerTestHTTPResponse(r, payload)
+	response := shared.ProviderTestHTTPResponse(r, payload)
 	response.StatusCode = status
 	response.Status = fmt.Sprintf("%d %s", status, http.StatusText(status))
 	return response

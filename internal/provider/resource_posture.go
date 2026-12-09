@@ -140,6 +140,27 @@ func postureSpec(operation, types, permissions, fields string) ResourcePostureSp
 	return ResourcePostureSpec{Operation: operation, Source: model.SourceResources, types: strings.Fields(types), Permissions: strings.Fields(permissions), Fields: strings.Fields(fields)}
 }
 
+// PostureBudgetHints returns (minRequests, attemptBudget) for collecting resource posture
+// via the given operation within the remaining request budget.
+func PostureBudgetHints(op Operation, budget int) (minRequests, attemptBudget int) {
+	minRequests = max(1, op.RequestsPerRead)
+	attemptBudget = max(3, minRequests)
+	switch op.Name {
+	case AWSVolumePostureOperation, AWSSnapshotPostureOperation, AWSRDSClusterPostureOperation,
+		AlibabaDiskPostureOperation, AlibabaSnapshotPostureOperation, TencentDiskPostureOperation, TencentSnapshotPostureOperation:
+		minRequests = 2
+	case HuaweiDiskPostureOperation, HuaweiSnapshotPostureOperation, HuaweiCCEClusterOperation:
+		minRequests = 1
+	case "azure.containerservice.managed_clusters.get":
+		attemptBudget = budget
+	case AlibabaACKControlPlaneOperation:
+		minRequests, attemptBudget = 2, budget
+	case TencentTKEEndpointStatusOperation:
+		minRequests = 3
+	}
+	return minRequests, attemptBudget
+}
+
 type ResourcePostureRead struct {
 	Spec     ResourcePostureSpec
 	Request  NativeRequest
@@ -253,13 +274,16 @@ func PlanResourcePosture(coverage []ResourcePostureSpec, cloud model.Provider, r
 			}
 			rest, ok := strings.CutPrefix(id, prefix)
 			parts := strings.Split(rest, "/")
-			if !ok || len(parts) < 5 || parts[0] != "projects" || parts[1] != scope["project_id"] {
+			if !ok || len(parts) < 5 || parts[0] != "projects" || !gcpProjectMatchesScope(parts[1], scope) {
 				return invalid()
 			}
 			locKey := "zone"
 			switch spec.Kind {
 			case "cluster":
 				locKey = "location"
+				if parts[2] == "zones" {
+					locationType = "zones"
+				}
 			case "disk":
 				locKey, resourceKey, resourceType = "location", "name", "disks"
 				if parts[2] == "regions" {
@@ -307,4 +331,50 @@ func PlanResourcePosture(coverage []ResourcePostureSpec, cloud model.Provider, r
 		return invalid()
 	}
 	return read, nil
+}
+
+func gcpProjectMatchesScope(project string, scope map[string]any) bool {
+	if project == "" || strings.ContainsAny(project, " /\t\r\n") {
+		return false
+	}
+	scopeProject, _ := scope["project_id"].(string)
+	if scopeProject != "" && project == scopeProject {
+		return true
+	}
+	// Org- and folder-scoped Cloud Asset rows populate scope.project_id with a numeric
+	// project number while resource IDs embed the string project ID; downstream GCP
+	// detail readers verify ancestry against the configured organization/folder scope.
+	if !isAllDigits(scopeProject) {
+		return false
+	}
+	if org, _ := scope["organization_id"].(string); org != "" {
+		return true
+	}
+	switch folders := scope["folder_ids"].(type) {
+	case []string:
+		for _, f := range folders {
+			if f != "" {
+				return true
+			}
+		}
+	case []any:
+		for _, f := range folders {
+			if s, ok := f.(string); ok && s != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

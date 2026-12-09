@@ -1,16 +1,18 @@
+//go:build !no_aws && !no_gcp && !no_azure && !no_alibaba && !no_huawei && !no_tencent && !no_volcengine
+
 package providers
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"testing"
-
 	"mcpcloud/internal/config"
 	"mcpcloud/internal/engine"
 	"mcpcloud/internal/model"
 	"mcpcloud/internal/provider"
+	"mcpcloud/internal/providers/shared"
+	"net/http"
+	"testing"
 )
 
 func TestTencentAuditPostureRetainsEarlierPagesWhenTotalChanges(t *testing.T) {
@@ -20,10 +22,10 @@ func TestTencentAuditPostureRetainsEarlierPagesWhenTotalChanges(t *testing.T) {
 	previous := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = previous })
 	changed := false
-	http.DefaultTransport = providerTestRoundTripper(func(req *http.Request) (*http.Response, error) {
+	http.DefaultTransport = shared.ProviderTestRoundTripper(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Host + "/" + req.Header.Get("X-TC-Action") {
 		case "sts.tencentcloudapi.com/GetCallerIdentity":
-			return providerTestHTTPResponse(req, `{"Response":{"AccountId":"`+account+`"}}`), nil
+			return shared.ProviderTestHTTPResponse(req, `{"Response":{"AccountId":"`+account+`"}}`), nil
 		case "cloudaudit.tencentcloudapi.com/DescribeAuditTracks":
 			var params struct{ PageNumber, PageSize int }
 			if err := json.NewDecoder(req.Body).Decode(&params); err != nil || params.PageSize != 10 ||
@@ -46,7 +48,7 @@ func TestTencentAuditPostureRetainsEarlierPagesWhenTotalChanges(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return providerTestHTTPResponse(req, string(body)), nil
+			return shared.ProviderTestHTTPResponse(req, string(body)), nil
 		default:
 			return nil, fmt.Errorf("unexpected audit request to %s", req.URL.Host)
 		}

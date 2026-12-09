@@ -11,15 +11,42 @@ import (
 	"mcpcloud/internal/model"
 )
 
+const (
+	HuaweiIAMPolicyVersionOperation       = "huawei.iam.get_policy_version_evidence"
+	HuaweiIAMAuthorizationSchemaOperation = "huawei.iam.get_authorization_schema"
+)
+
 var regionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 type scopedAdapter struct {
 	Adapter
-	profile config.Profile
+	profile         config.Profile
+	regionWildcard  bool
+	regionSet       map[string]struct{}
+	serviceWildcard bool
+	serviceSet      map[string]struct{}
 }
 
 func newScopedAdapter(adapter Adapter, profile config.Profile) Adapter {
-	return &scopedAdapter{Adapter: adapter, profile: profile}
+	sa := &scopedAdapter{
+		Adapter:         adapter,
+		profile:         profile,
+		regionWildcard:  len(profile.Regions) == 0 || contains(profile.Regions, "*"),
+		serviceWildcard: len(profile.Services) == 0 || contains(profile.Services, "*"),
+	}
+	if !sa.regionWildcard {
+		sa.regionSet = make(map[string]struct{}, len(profile.Regions))
+		for _, r := range profile.Regions {
+			sa.regionSet[r] = struct{}{}
+		}
+	}
+	if !sa.serviceWildcard {
+		sa.serviceSet = make(map[string]struct{}, len(profile.Services))
+		for _, s := range profile.Services {
+			sa.serviceSet[s] = struct{}{}
+		}
+	}
+	return sa
 }
 
 func (a *scopedAdapter) ConfiguredRegions() []string {
@@ -192,7 +219,8 @@ func (a *scopedAdapter) NativeRead(ctx context.Context, request NativeRequest) (
 	}
 	page, err := a.Adapter.NativeRead(ctx, request)
 	source := model.SourceResources
-	if request.Operation == HuaweiBucketAccessOperation || request.Operation == HuaweiObjectACLOperation {
+	if request.Operation == HuaweiBucketAccessOperation || request.Operation == HuaweiObjectACLOperation ||
+		request.Operation == HuaweiIAMPolicyVersionOperation || request.Operation == HuaweiIAMAuthorizationSchemaOperation {
 		source = model.SourceStorageAccess
 	}
 	scopeIDs := a.ConfiguredScopesFor(source)
@@ -229,13 +257,10 @@ func (a *scopedAdapter) validateRegion(region string) error {
 	if region != "*" && !regionPattern.MatchString(region) {
 		return &Error{Code: "invalid_scope", Message: fmt.Sprintf("region %q is not a valid region identifier", region)}
 	}
-	if len(a.profile.Regions) == 0 || contains(a.profile.Regions, "*") {
+	if a.regionWildcard || strings.EqualFold(region, "global") {
 		return nil
 	}
-	if strings.EqualFold(region, "global") {
-		return nil
-	}
-	if !contains(a.profile.Regions, region) {
+	if _, ok := a.regionSet[region]; !ok {
 		return &Error{Code: "scope_not_allowed", Message: fmt.Sprintf("region %q is outside the profile allowlist", region)}
 	}
 	return nil
@@ -270,26 +295,33 @@ func (a *scopedAdapter) filterRows(rows []map[string]any, source model.Source, s
 }
 
 func (a *scopedAdapter) serviceAllowed(row map[string]any) bool {
-	if len(a.profile.Services) == 0 || contains(a.profile.Services, "*") {
+	if a.serviceWildcard {
 		return true
 	}
 	domain, _ := row["domain"].(string)
 	service, _ := row["service"].(string)
-	if a.Provider() == model.ProviderAzure && domain == "storage" && service == "storage" && contains(a.profile.Services, "microsoft.storage") {
+	if a.Provider() == model.ProviderAzure && domain == "storage" && service == "storage" {
+		if _, ok := a.serviceSet["microsoft.storage"]; ok {
+			return true
+		}
+	}
+	if _, ok := a.serviceSet[domain]; ok {
 		return true
 	}
-	return contains(a.profile.Services, domain) || contains(a.profile.Services, service)
+	_, ok := a.serviceSet[service]
+	return ok
 }
 
 func (a *scopedAdapter) rowRegionAllowed(row map[string]any) bool {
-	if len(a.profile.Regions) == 0 || contains(a.profile.Regions, "*") {
+	if a.regionWildcard {
 		return true
 	}
 	region, _ := row["region"].(string)
-	if strings.EqualFold(region, "global") {
+	if region == "" || strings.EqualFold(region, "global") {
 		return true
 	}
-	return region == "" || contains(a.profile.Regions, region)
+	_, ok := a.regionSet[region]
+	return ok
 }
 
 func exactRegions(regions []string) []string {

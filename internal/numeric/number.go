@@ -11,10 +11,61 @@ import (
 )
 
 // Key keeps the original spelling to distinguish values that round to the same float64.
+// Invariant: k.Valid() holds iff k represents a standard finite decimal number and k.Rat() succeeds.
 type Key struct {
 	text   string
 	approx float64
 	err    error
+}
+
+// isStrictDecimal reports whether text follows standard JSON/decimal finite number syntax:
+// [+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?
+// This rejects Go ParseFloat extensions such as underscores ("1_000") and hex floats ("0x1p4")
+// which big.Rat.SetString cannot parse, preserving Valid() <=> Rat() == nil.
+func isStrictDecimal(text string) bool {
+	n := len(text)
+	i := 0
+	if i < n && (text[i] == '+' || text[i] == '-') {
+		i++
+	}
+	intDigits := 0
+	for i < n && text[i] >= '0' && text[i] <= '9' {
+		intDigits++
+		i++
+	}
+	fracDigits := 0
+	if i < n && text[i] == '.' {
+		i++
+		for i < n && text[i] >= '0' && text[i] <= '9' {
+			fracDigits++
+			i++
+		}
+	}
+	if intDigits == 0 && fracDigits == 0 {
+		return false
+	}
+	if i < n && (text[i] == 'e' || text[i] == 'E') {
+		i++
+		if i < n && (text[i] == '+' || text[i] == '-') {
+			i++
+		}
+		expDigits := 0
+		for i < n && text[i] >= '0' && text[i] <= '9' {
+			expDigits++
+			i++
+		}
+		if expDigits == 0 {
+			return false
+		}
+	}
+	return i == n
+}
+
+// isSpecialFloat detects Inf/NaN spellings so aggregation still reports ErrRange
+// (invalid_provider_response) rather than silently ignoring them as syntax errors.
+func isSpecialFloat(text string) bool {
+	s := strings.TrimLeft(text, "+-")
+	return strings.EqualFold(s, "nan") || strings.EqualFold(s, "inf") || strings.EqualFold(s, "infinity")
 }
 
 func Parse(text string) Key {
@@ -23,9 +74,11 @@ func Parse(text string) Key {
 		k.err = strconv.ErrSyntax
 		return k
 	}
-	switch text[0] {
-	case '+', '-', '.', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'i', 'I', 'n', 'N':
-	default:
+	if isSpecialFloat(text) {
+		k.err = strconv.ErrRange
+		return k
+	}
+	if !isStrictDecimal(text) {
 		k.err = strconv.ErrSyntax
 		return k
 	}
@@ -41,22 +94,44 @@ func Parse(text string) Key {
 	return k
 }
 
+// FromInt64 creates a Key directly from an int64 without intermediate float parsing.
+func FromInt64(v int64) Key {
+	return Key{text: strconv.FormatInt(v, 10), approx: float64(v)}
+}
+
+// FromUint64 creates a Key directly from a uint64 without intermediate float parsing.
+func FromUint64(v uint64) Key {
+	return Key{text: strconv.FormatUint(v, 10), approx: float64(v)}
+}
+
+// FromFloat64 creates a Key directly from a float64 without fmt.Sprint.
+func FromFloat64(v float64) Key {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return Key{text: strconv.FormatFloat(v, 'g', -1, 64), approx: v, err: strconv.ErrRange}
+	}
+	return Key{text: strconv.FormatFloat(v, 'g', -1, 64), approx: v}
+}
+
 // ParseFloat also returns zero on underflow. Check just the significand,
 // without expanding a provider-supplied exponent.
 func zeroMantissa(text string) bool {
 	m := strings.TrimLeft(text, "+-")
-	exponents := "Ee"
-	if strings.HasPrefix(m, "0x") || strings.HasPrefix(m, "0X") {
-		m = m[2:]
-		exponents = "Pp"
-	}
-	if i := strings.IndexAny(m, exponents); i >= 0 {
+	if i := strings.IndexAny(m, "Ee"); i >= 0 {
 		m = m[:i]
 	}
-	return strings.Trim(m, "0._") == ""
+	for i := 0; i < len(m); i++ {
+		if m[i] != '0' && m[i] != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 func (k Key) Valid() bool { return k.err == nil }
+func (k Key) Err() error  { return k.err }
+func (k Key) Text() string {
+	return k.text
+}
 
 func (k Key) Rat() (*big.Rat, error) {
 	if k.err != nil {

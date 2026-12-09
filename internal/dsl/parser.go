@@ -26,6 +26,7 @@ func Parse(input string, now time.Time) (Query, error) {
 		return Query{}, fmt.Errorf("unsupported source %q", q.Source)
 	}
 	var filterStages []string
+	filterNodes := 0
 	seen := map[string]bool{}
 	for _, segment := range segments[1:] {
 		stage := strings.TrimSpace(segment)
@@ -46,7 +47,11 @@ func Parse(input string, now time.Time) (Query, error) {
 			q.Scope, err = parseScope(rest)
 		case "where":
 			var expression Expr
-			expression, err = parseExpression(rest)
+			extra := 0
+			if q.Filter != nil {
+				extra = 1
+			}
+			expression, filterNodes, err = parseExpressionWithBudget(rest, filterNodes+extra)
 			if err == nil {
 				if q.Filter == nil {
 					q.Filter = expression
@@ -112,9 +117,18 @@ func splitPipeline(input string) ([]string, error) {
 	var parts []string
 	start, depth := 0, 0
 	var quote rune
+	escaped := false
 	for i, r := range input {
 		if quote != 0 {
-			if r == quote && (i == 0 || input[i-1] != '\\') {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if r == '\\' {
+				escaped = true
+				continue
+			}
+			if r == quote {
 				quote = 0
 			}
 			continue
@@ -373,9 +387,18 @@ func splitComma(input string) ([]string, error) {
 	var parts []string
 	start, depth := 0, 0
 	var quote rune
+	escaped := false
 	for i, r := range input {
 		if quote != 0 {
-			if r == quote && (i == 0 || input[i-1] != '\\') {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if r == '\\' {
+				escaped = true
+				continue
+			}
+			if r == quote {
 				quote = 0
 			}
 			continue

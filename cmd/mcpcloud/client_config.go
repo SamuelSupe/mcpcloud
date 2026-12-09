@@ -30,6 +30,9 @@ func clientConfig(args []string, output io.Writer) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("client-config does not accept positional arguments")
 	}
+	if err := validateConfigFlag(flags, *path); err != nil {
+		return err
+	}
 	if *client != "json" && *client != "codex" {
 		return fmt.Errorf("--client must be json or codex")
 	}

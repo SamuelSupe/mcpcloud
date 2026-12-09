@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.5.0](docs/releases/v0.5.0.md) — 2026-12-09
+
+- **模块化与按云裁剪构建**：将 `internal/providers` 拆分为七云独立子包、`internal/providers/shared` 与 `internal/providerkit`，新增 `no_aws`、`no_gcp`、`no_azure`、`no_alibaba`、`no_huawei`、`no_tencent`、`no_volcengine` 可选 build tags（默认全开）。
+- **核心性能与并发稳定性**：预编译 DSL 字段路径并改为线性 `strings.Builder` 格式化，限制表达式总节点数（防扁平 `or` 树 O(N²) 内存放大）；新增 O(1) 原生路由、有界单飞/CLOCK 缓存 `KeyedCache.GetOrLoadContext`（避免取消污染与并发槽位挂死）、流式堆排序 Top-K 与引擎熔断/panic 恢复边界；修复多指标选择器预算耗尽时静默丢数未标记 `truncated` 的问题。
+- **传输与注入安全加固（P0/P1）**：阿里云 CMS/BSS/ECS/RDS/ACK/PolarDB/Redis 等 8 个操作强制 HTTPS，并为阿里云与腾讯云全部 SDK 客户端启用防 3xx 重定向 Transport 防止 STS Token 泄漏；修复华为云 CCE/ELB/ECS、阿里云 ACK ROA、Azure ARM 与 GCP 后端健康 URL 路径注入/穿越与跨项目越权；在 `config.Validate()` 中提前校验 GCP `billing_table`、`asset_scope` 等选项，拒绝 `.`/`..` 与 SQL 注入载荷；补齐七云多项原生取证操作的调用前 `profile.Services` 白名单拦截。
+- **CSPM 正确性与 CLI 严格校验**：修复华为云 OBS `RestrictPublicBuckets` 掩盖公开/未知 ACL 漏报及 `publicAccessBlock` 404 默认桶处理；修复腾讯云安全组非空 `ServiceTemplate: {}` 跳过端口解析及 `ALL` 空端口丢规则问题；修复华为云未展开地址组误标 `any_source_address: false`、火山引擎前缀列表与 `all` 空端口/TOS 默认加密 404/桶所有者归属校验、共享 `StorageSourceIPs` 遗漏 `tos:SourceIp` 及大小写、AWS 回程路由 IPv6 CIDR 比对，以及 GCP 后端健康/Azure 节点池请求预算绕过与 GCP 目录遍历深度上限；`validate-config`/`serve`/`probe-profile` 拒绝多余位置参数与显式空 `--config ""`。
+
 ## [v0.4.1](docs/releases/v0.4.1.md) — 2026-12-04
 
 - 修复阿里云使用 `default` 凭证来源时初始化 Resource Center 客户端触发的 panic。账号范围发现可使用 SDK 默认凭证链中的会话凭证。缺少凭证时返回错误并提示手动填写范围。

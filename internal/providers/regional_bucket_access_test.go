@@ -1,18 +1,20 @@
+//go:build !no_aws && !no_gcp && !no_azure && !no_alibaba && !no_huawei && !no_tencent && !no_volcengine
+
 package providers
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"reflect"
-	"strings"
-	"testing"
-
 	"mcpcloud/internal/config"
 	"mcpcloud/internal/engine"
 	"mcpcloud/internal/model"
 	"mcpcloud/internal/provider"
+	"mcpcloud/internal/providers/shared"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func TestRegionalBucketAccessEvidence(t *testing.T) {
@@ -37,7 +39,7 @@ func TestRegionalBucketAccessEvidence(t *testing.T) {
 			ownerMismatch, sawMarker, bucketCalls := false, false, 0
 			var tosPolicy, requestPolicy string
 			var tosPrivateACL bool
-			http.DefaultTransport = providerTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+			http.DefaultTransport = shared.ProviderTestRoundTripper(func(r *http.Request) (*http.Response, error) {
 				if r.Method != http.MethodGet || r.Header.Get("Authorization") == "" || (r.URL.Path != "/" && r.URL.Path != "/folder/report.json" && r.URL.Path != "/folder/" && r.URL.Path != "/folder/child/") {
 					return nil, fmt.Errorf("unexpected storage request: %s %s", r.Method, r.URL)
 				}
@@ -45,7 +47,7 @@ func TestRegionalBucketAccessEvidence(t *testing.T) {
 				if ownerMismatch {
 					owner = "222222222222"
 				}
-				reply := func(body string) (*http.Response, error) { return providerTestHTTPResponse(r, body), nil }
+				reply := func(body string) (*http.Response, error) { return shared.ProviderTestHTTPResponse(r, body), nil }
 				params := r.URL.Query()
 				if r.URL.Host == tt.listHost {
 					switch service {
@@ -95,7 +97,7 @@ func TestRegionalBucketAccessEvidence(t *testing.T) {
 					if service == "tos" {
 						body = `{"Code":"AccessDenied","Message":"sensitive-diagnostic"}`
 					}
-					response := providerTestHTTPResponse(r, body)
+					response := shared.ProviderTestHTTPResponse(r, body)
 					response.StatusCode = http.StatusForbidden
 					return response, nil
 				}
@@ -189,7 +191,7 @@ func TestRegionalBucketAccessEvidence(t *testing.T) {
 				t.Fatalf("CLI native path returned different evidence: %+v (%v)", native, err)
 			}
 			if service == "cos" || service == "tos" || service == "obs" {
-				op := objectACLOperation(tt.cloud)
+				op := shared.ObjectACLOperation(tt.cloud)
 				page, err := exec.NativeRead(context.Background(), "fixture", provider.NativeRequest{
 					Operation: op.Name, Region: region, Params: map[string]any{tt.arg: good, "object_key": "folder/report.json"},
 				})
@@ -205,7 +207,7 @@ func TestRegionalBucketAccessEvidence(t *testing.T) {
 				}
 			}
 			if service == "cos" || service == "obs" {
-				req := provider.NativeRequest{Operation: objectACLOperation(tt.cloud).Name, Region: region, Params: map[string]any{tt.arg: good, "object_key": "folder/report.json", "transport": "https"}}
+				req := provider.NativeRequest{Operation: shared.ObjectACLOperation(tt.cloud).Name, Region: region, Params: map[string]any{tt.arg: good, "object_key": "folder/report.json", "transport": "https"}}
 				switch service {
 				case "cos":
 					requestPolicy = `{"Statement":[{"Effect":"Deny","Principal":{"qcs":["qcs::cam::anyone:anyone"]},"Action":["name/cos:GetObject"],"Resource":["qcs::cos:` + region + `:uid/123456:bucket-a-123456/folder/*"],"Condition":{"ip_equal":{"qcs:ip":["192.0.2.0/24"]}}}]}`
@@ -303,7 +305,7 @@ func TestRegionalBucketAccessEvidence(t *testing.T) {
 						}
 						page, err := engine.New(registry, limits).NativeRead(context.Background(), "fixture", objectRequest)
 						if err != nil || len(page.Rows) != 1 || page.Requests != requests || (test.issue == "") != (page.Incomplete == nil) ||
-							(test.issue != "" && !hasProviderErrorCode(page.Incomplete, test.issue)) {
+							(test.issue != "" && !shared.HasProviderErrorCode(page.Incomplete, test.issue)) {
 							t.Fatalf("unexpected TOS object evaluation: %+v %v", page, err)
 						}
 						attrs := page.Rows[0]["attributes"].(map[string]any)
@@ -329,7 +331,7 @@ func TestRegionalBucketAccessEvidence(t *testing.T) {
 			if service == "cos" {
 				allowedCalls = 1
 			}
-			if !hasProviderErrorCode(err, "scope_not_allowed") || bucketCalls-before != allowedCalls {
+			if !shared.HasProviderErrorCode(err, "scope_not_allowed") || bucketCalls-before != allowedCalls {
 				t.Fatalf("owner mismatch contacted a bucket detail API: %v", err)
 			}
 		})

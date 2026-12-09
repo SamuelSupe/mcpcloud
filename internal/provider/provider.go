@@ -329,6 +329,31 @@ func RegisterFactory(provider model.Provider, factory Factory) {
 	factories[provider] = factory
 }
 
+// HasFactory reports whether a provider adapter was compiled and registered.
+func HasFactory(p model.Provider) bool {
+	_, ok := factories[p]
+	return ok
+}
+
+// RegisteredProviders returns the sorted list of providers compiled into this binary.
+func RegisteredProviders() []model.Provider {
+	out := make([]model.Provider, 0, len(factories))
+	for p := range factories {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// NewAdapter constructs an unscoped adapter for profile using its registered factory.
+func NewAdapter(name string, profile config.Profile) (Adapter, error) {
+	factory, ok := factories[profile.Provider]
+	if !ok {
+		return nil, fmt.Errorf("provider %q has no adapter factory", profile.Provider)
+	}
+	return factory(name, profile)
+}
+
 func FromConfig(cfg config.Config) (*Registry, error) {
 	adapters := make([]Adapter, 0, len(cfg.Profiles))
 	for _, name := range cfg.ProfileNames() {

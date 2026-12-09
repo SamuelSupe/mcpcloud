@@ -417,7 +417,7 @@ func cliDatabasePostureSmoke(dir string, run func(...string) *exec.Cmd) error {
 		Errors []struct{ Code, Scope string }
 	}
 	var result databaseResult
-	if err := json.Unmarshal(output, &result); err != nil || result.Status != "ok" || result.Stats.Requests != 4 || len(result.Rows) != 1 ||
+	if err := json.Unmarshal(output, &result); err != nil || result.Status != "ok" || result.Stats.Requests != 3 || len(result.Rows) != 1 ||
 		result.Rows[0]["id"] != "db-checked" || result.Rows[0]["attributes.posture.backup_retention_days"] != float64(0) || result.Rows[0]["attributes.evidence.last_successful_backup_at"] != "not_collected" {
 		return fmt.Errorf("unexpected AWS database posture result: %s", output)
 	}
@@ -630,7 +630,7 @@ func cliNetworkRuleSmoke(dir string, run func(...string) *exec.Cmd) error {
 		Rows   []struct{ ID string }
 		Stats  struct{ Requests int }
 	}
-	if err := json.Unmarshal(data, &query); err != nil || query.Status != "ok" || query.Stats.Requests != 4 || len(query.Rows) != 1 || query.Rows[0].ID != "sgr-public-v6" {
+	if err := json.Unmarshal(data, &query); err != nil || query.Status != "ok" || query.Stats.Requests != 3 || len(query.Rows) != 1 || query.Rows[0].ID != "sgr-public-v6" {
 		return fmt.Errorf("network rules query did not match the single public SSH rule: %s", data)
 	}
 

@@ -10,34 +10,56 @@ import (
 	"mcpcloud/internal/provider"
 )
 
-// inventoryFilter returns the leading condition that can exclude a row before
-// enrichment. Only attributes change during detail reads. A mixed OR or NOT
-// needs both sides evaluated against the enriched row.
-func inventoryFilter(expr dsl.Expr) (prefix dsl.Expr, complete bool) {
+// splitInventoryFilter splits a filter into:
+//   - before: conditions that depend solely on inventory (non-attributes) fields and can
+//     safely exclude rows BEFORE triggering expensive posture/backup detail reads.
+//   - after:  remaining conditions that require enriched attributes (nil if before is complete).
+//
+// Unlike the previous prefix-only split, this extracts pushable predicates from BOTH sides
+// of any conjunction (e.g. `attributes.encrypted == false and kind == "disk"` pushes down
+// `kind == "disk"` and leaves only `attributes.encrypted == false` for after-enrichment).
+func splitInventoryFilter(expr dsl.Expr) (before, after dsl.Expr) {
+	if expr == nil {
+		return nil, nil
+	}
 	switch e := expr.(type) {
 	case dsl.Predicate:
 		if !strings.HasPrefix(e.Field, "attributes") {
-			return e, true
+			return e, nil
 		}
+		return nil, e
 	case dsl.NotExpr:
-		if _, ok := inventoryFilter(e.Inner); ok {
-			return e, true
+		_, innerAfter := splitInventoryFilter(e.Inner)
+		if innerAfter == nil {
+			return e, nil
 		}
+		return nil, e
 	case dsl.LogicalExpr:
-		left, leftComplete := inventoryFilter(e.Left)
-		if leftComplete {
-			if _, ok := inventoryFilter(e.Right); ok {
-				return e, true
+		lb, la := splitInventoryFilter(e.Left)
+		rb, ra := splitInventoryFilter(e.Right)
+		if e.Operator == "or" {
+			if la == nil && ra == nil {
+				return e, nil
 			}
+			return nil, e
 		}
-		if e.Operator == "and" {
-			return left, false
-		}
+		// Operator == "and"
+		return combineAnd(lb, rb), combineAnd(la, ra)
 	}
-	return nil, false
+	return nil, expr
 }
 
-func (e *Engine) collectResourcePosture(ctx context.Context, adapter provider.Adapter, target Target, coverage []provider.ResourcePostureSpec, operations map[string]int, queryID string, row map[string]any, budget int) (int, *model.QueryError) {
+func combineAnd(left, right dsl.Expr) dsl.Expr {
+	if left == nil {
+		return right
+	}
+	if right == nil {
+		return left
+	}
+	return dsl.LogicalExpr{Operator: "and", Left: left, Right: right}
+}
+
+func (e *Engine) collectResourcePosture(ctx context.Context, adapter provider.Adapter, target Target, coverage []provider.ResourcePostureSpec, operations map[string]provider.Operation, queryID string, row map[string]any, budget int) (int, *model.QueryError) {
 	read, err := provider.PlanResourcePosture(coverage, target.Provider, row)
 	if read.Spec.Operation == "" {
 		return 0, nil
@@ -75,31 +97,18 @@ func (e *Engine) collectResourcePosture(ctx context.Context, adapter provider.Ad
 	if err := ctx.Err(); err != nil {
 		return 0, issue(err)
 	}
-	minRequests, ok := operations[read.Spec.Operation]
+	opSpec, ok := operations[read.Spec.Operation]
 	if !ok {
 		return 0, issue(&provider.Error{Code: "capability_unavailable", Message: "resource detail operation is not registered for the profile"})
 	}
-	attemptBudget := max(3, minRequests)
-	switch read.Spec.Operation {
-	case provider.AWSVolumePostureOperation, provider.AWSSnapshotPostureOperation, provider.AWSRDSClusterPostureOperation,
-		provider.AlibabaDiskPostureOperation, provider.AlibabaSnapshotPostureOperation, provider.TencentDiskPostureOperation, provider.TencentSnapshotPostureOperation:
-		minRequests = 2
-	case provider.HuaweiDiskPostureOperation, provider.HuaweiSnapshotPostureOperation, provider.HuaweiCCEClusterOperation:
-		minRequests = 1
-	case "azure.containerservice.managed_clusters.get":
-		attemptBudget = budget
-	case provider.AlibabaACKControlPlaneOperation:
-		minRequests, attemptBudget = 2, budget
-	case provider.TencentTKEEndpointStatusOperation:
-		minRequests = 3
-	}
+	minRequests, attemptBudget := provider.PostureBudgetHints(opSpec, budget)
 	if budget < minRequests {
 		return 0, issue(&provider.Error{Code: "query_budget_exceeded", Message: "execution budget prevented collection of resource posture"})
 	}
 	observe := func(attempt int, page provider.Page, err error, started time.Time) {
 		e.recordAudit(ctx, AuditEvent{CorrelationID: queryID, Provider: target.Provider, Profile: target.Profile, Source: read.Spec.Source, Operation: read.Spec.Operation, Scope: target.Scope, Region: target.Region, Attempt: attempt}, page, err, started)
 	}
-	page, calls, err := readPageWithRetry(ctx, min(attemptBudget, budget), minRequests, func(remaining int) (provider.Page, error) {
+	page, calls, err := e.readPageGuarded(ctx, target.Profile, target.Region, min(attemptBudget, budget), minRequests, func(remaining int) (provider.Page, error) {
 		read.Request.RequestBudget = remaining
 		return adapter.NativeRead(ctx, read.Request)
 	}, observe)

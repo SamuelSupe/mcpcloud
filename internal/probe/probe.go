@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"mcpcloud/internal/engine"
@@ -16,11 +17,12 @@ import (
 )
 
 const (
-	StatusReady    = "ready"
-	StatusDegraded = "degraded"
-	StatusNotReady = "not_ready"
-	probePageSize  = 100
-	probeMaxPages  = 10
+	StatusReady             = "ready"
+	StatusDegraded          = "degraded"
+	StatusNotReady          = "not_ready"
+	probePageSize           = 100
+	probeMaxPages           = 10
+	defaultProbeConcurrency = 8
 )
 
 type CapabilityStatus struct {
@@ -64,13 +66,29 @@ type NativeReader interface {
 }
 
 type Runner struct {
-	registry *provider.Registry
-	reader   NativeReader
-	now      func() time.Time
+	registry    *provider.Registry
+	reader      NativeReader
+	now         func() time.Time
+	concurrency int
+	pageSize    int
 }
 
 func NewRunner(registry *provider.Registry, reader NativeReader) *Runner {
-	return &Runner{registry: registry, reader: reader, now: time.Now}
+	return &Runner{registry: registry, reader: reader, now: time.Now, concurrency: defaultProbeConcurrency, pageSize: probePageSize}
+}
+
+// SetConcurrency caps how many profiles Run probes concurrently. Values <= 0 keep the default.
+func (r *Runner) SetConcurrency(n int) {
+	if n > 0 {
+		r.concurrency = n
+	}
+}
+
+// SetMaxPageSize caps the probe page size to fit the configured engine max_page_size.
+func (r *Runner) SetMaxPageSize(n int) {
+	if n > 0 {
+		r.pageSize = min(probePageSize, n)
+	}
 }
 
 func (r *Runner) Profiles() []string {
@@ -98,12 +116,33 @@ func (r *Runner) Run(ctx context.Context, profiles []string) (Report, error) {
 		}
 	}
 	observedAt := r.now().UTC()
-	report := Report{ProbeID: probeID, Status: StatusNotReady, ObservedAt: observedAt, Profiles: make([]ProfileResult, 0, len(profiles))}
+	results := make([]ProfileResult, len(profiles))
+	limit := r.concurrency
+	if limit <= 0 {
+		limit = defaultProbeConcurrency
+	}
+	if len(profiles) <= 1 || limit == 1 {
+		for i, name := range profiles {
+			adapter, _ := r.registry.Get(name)
+			results[i] = r.probeProfile(ctx, probeID, adapter, observedAt)
+		}
+	} else {
+		sem := make(chan struct{}, min(limit, len(profiles)))
+		var wg sync.WaitGroup
+		for i, name := range profiles {
+			i, name := i, name
+			wg.Go(func() {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				adapter, _ := r.registry.Get(name)
+				results[i] = r.probeProfile(ctx, probeID, adapter, observedAt)
+			})
+		}
+		wg.Wait()
+	}
+	report := Report{ProbeID: probeID, Status: StatusNotReady, ObservedAt: observedAt, Profiles: results}
 	ready, reachable := 0, 0
-	for _, name := range profiles {
-		adapter, _ := r.registry.Get(name)
-		result := r.probeProfile(ctx, probeID, adapter, observedAt)
-		report.Profiles = append(report.Profiles, result)
+	for _, result := range results {
 		if result.Status == StatusReady {
 			ready++
 			reachable++
@@ -140,13 +179,20 @@ func (r *Runner) probeProfile(ctx context.Context, probeID string, adapter provi
 		return result
 	}
 	result.Operation = operation.Name
+	pageSize := r.pageSize
+	if pageSize <= 0 {
+		pageSize = probePageSize
+	}
 	for _, region := range probeRegions(adapter) {
 		result.Region = region
-		request := provider.NativeRequest{Operation: operation.Name, Region: region, Limit: probePageSize}
+		request := provider.NativeRequest{Operation: operation.Name, Region: region, Limit: pageSize}
 		for pageNumber := 0; pageNumber < probeMaxPages; pageNumber++ {
 			page, err := r.reader.NativeReadWithID(ctx, probeID, adapter.Profile(), request)
 			if err != nil {
 				result.Error = safeError(err, operation.Name)
+				if result.Authenticated {
+					result.IdentityStatus = "authenticated_probe_failed"
+				}
 				return result
 			}
 			result.Authenticated = true
@@ -251,6 +297,20 @@ func observedScopes(rows []map[string]any) map[string][]string {
 				result[key] = append(result[key], value)
 			}
 		}
+		switch folders := scope["folder_ids"].(type) {
+		case []string:
+			for _, f := range folders {
+				if f != "" {
+					result["folder_ids"] = append(result["folder_ids"], f)
+				}
+			}
+		case []any:
+			for _, item := range folders {
+				if f, ok := item.(string); ok && f != "" {
+					result["folder_ids"] = append(result["folder_ids"], f)
+				}
+			}
+		}
 	}
 	for key, values := range result {
 		result[key] = unique(values, 64)
@@ -308,6 +368,8 @@ func observedScopeMatches(providerName model.Provider, target string, declared, 
 		switch {
 		case strings.HasPrefix(target, "organizations/"):
 			keys = []string{"organization_id"}
+		case strings.HasPrefix(target, "folders/"):
+			keys = []string{"folder_ids"}
 		case strings.HasPrefix(target, "projects/"):
 			keys = []string{"project_id"}
 		default:
@@ -358,12 +420,12 @@ func safeCode(value string) string {
 	if value == "" {
 		return "provider_error"
 	}
-	if len(value) > 128 {
-		value = value[:128]
-	}
 	var result strings.Builder
-	result.Grow(len(value))
+	result.Grow(min(len(value), 128))
 	for _, char := range value {
+		if result.Len() >= 128 {
+			break
+		}
 		switch {
 		case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z', char >= '0' && char <= '9', char == '_', char == '-', char == '.', char == ':':
 			result.WriteRune(char)

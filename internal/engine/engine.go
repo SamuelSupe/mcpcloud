@@ -21,6 +21,7 @@ type Engine struct {
 	registry      *provider.Registry
 	limits        config.Limits
 	cursors       *CursorStore
+	breaker       *targetBreaker
 	providerSlots chan struct{}
 	audit         AuditSink
 	now           func() time.Time
@@ -61,6 +62,7 @@ func New(registry *provider.Registry, limits config.Limits) *Engine {
 		registry:      registry,
 		limits:        limits,
 		cursors:       NewCursorStore(limits.CursorTTL, 128),
+		breaker:       newTargetBreaker(time.Now),
 		providerSlots: make(chan struct{}, concurrency),
 		now:           time.Now,
 	}
@@ -179,21 +181,26 @@ func (e *Engine) QueryAll(ctx context.Context, query dsl.Query) (model.QueryResu
 		return result, &RequestError{Code: "query_budget_exceeded", Message: err.Error()}
 	}
 	result.QueryID = newID()
-	perTargetRequests := e.limits.MaxProviderRequests / len(targets)
-	perTargetScan := e.limits.MaxScannedItems / len(targets)
+	_, reqBudgets := newSharedBudget(e.limits.MaxProviderRequests, len(targets))
+	_, scanBudgets := newSharedBudget(e.limits.MaxScannedItems, len(targets))
 	beforeDetail, afterDetail := query.Filter, dsl.Expr(nil)
 	if query.IncludePosture || query.IncludeBackups {
-		var complete bool
-		beforeDetail, complete = inventoryFilter(query.Filter)
-		if !complete {
-			afterDetail = query.Filter
-		}
+		beforeDetail, afterDetail = splitInventoryFilter(query.Filter)
 	}
 	results := make([]targetResult, len(targets))
 	var wg sync.WaitGroup
 	for i, target := range targets {
+		i, target := i, target
 		wg.Go(func() {
-			results[i] = e.readTarget(ctx, result.QueryID, query, target, perTargetRequests, perTargetScan, beforeDetail, afterDetail)
+			defer func() {
+				if r := recover(); r != nil {
+					results[i] = targetResult{
+						target: target,
+						err:    &provider.Error{Code: "internal_error", Message: "provider worker panicked"},
+					}
+				}
+			}()
+			results[i] = e.readTarget(ctx, result.QueryID, query, target, &reqBudgets[i], &scanBudgets[i], beforeDetail, afterDetail)
 		})
 	}
 	wg.Wait()
@@ -244,10 +251,11 @@ func (e *Engine) QueryAll(ctx context.Context, query dsl.Query) (model.QueryResu
 			return result, err
 		}
 	}
-	sortRows(rows, query.Sort)
 	if len(rows) > query.Limit {
-		rows = rows[:query.Limit]
+		rows = sortTopRows(rows, query.Sort, query.Limit)
 		truncated = true
+	} else {
+		sortRows(rows, query.Sort)
 	}
 	rows = projectRows(rows, query.Fields)
 	columns := inferColumns(rows, query.Fields)
@@ -322,9 +330,18 @@ func (e *Engine) NativeReadWithID(ctx context.Context, correlationID, profile st
 	if selected.CollectsProviderPages {
 		budget = e.limits.MaxProviderRequests
 	}
-	page, requests, err := readPageWithRetry(ctx, budget, selected.RequestsPerRead, func(requestBudget int) (provider.Page, error) {
+	page, requests, err := e.readPageGuarded(ctx, profile, request.Region, budget, selected.RequestsPerRead, func(requestBudget int) (page provider.Page, err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				err = &provider.Error{
+					Code:      "internal_error",
+					Operation: request.Operation,
+					Message:   "provider native read panicked",
+				}
+			}
+		}()
 		request.RequestBudget = requestBudget
-		page, err := adapter.NativeRead(ctx, request)
+		page, err = adapter.NativeRead(ctx, request)
 		if err == nil && request.PageToken != "" && page.NextToken == request.PageToken {
 			return page, &provider.Error{Code: "invalid_provider_response", Operation: request.Operation, Message: "provider returned a repeated pagination cursor"}
 		}
@@ -484,15 +501,37 @@ func sanitizeError(message string) string {
 			return "provider returned a sensitive error; details were redacted"
 		}
 	}
-	if len(message) > 512 {
-		return message[:512] + "…"
+	return truncateUTF8(message, 512, "…")
+}
+
+// truncateUTF8 shortens s to at most maxBytes without splitting a multi-byte UTF-8 rune.
+func truncateUTF8(s string, maxBytes int, suffix string) string {
+	if len(s) <= maxBytes {
+		return s
 	}
-	return message
+	cut := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		cut = i
+	}
+	return s[:cut] + suffix
 }
 
 type attemptObserver func(attempt int, page provider.Page, err error, started time.Time)
 
 func readPageWithRetry(ctx context.Context, maxRequests, minReadRequests int, read func(requestBudget int) (provider.Page, error), observer attemptObserver) (provider.Page, int, error) {
+	return readPageWithPolicy(ctx, nil, "", "", maxRequests, minReadRequests, nil, read, observer)
+}
+
+func (e *Engine) readPageGuarded(ctx context.Context, profile, region string, maxRequests, minReadRequests int, read func(requestBudget int) (provider.Page, error), observer attemptObserver) (provider.Page, int, error) {
+	return readPageWithPolicy(ctx, e.breaker, profile, region, maxRequests, minReadRequests, equalJitter, read, observer)
+}
+
+const maxReadAttempts = 3
+
+func readPageWithPolicy(ctx context.Context, breaker *targetBreaker, profile, region string, maxRequests, minReadRequests int, jitter func(time.Duration) time.Duration, read func(requestBudget int) (provider.Page, error), observer attemptObserver) (provider.Page, int, error) {
 	if maxRequests < 1 {
 		maxRequests = 1
 	}
@@ -502,6 +541,11 @@ func readPageWithRetry(ctx context.Context, maxRequests, minReadRequests int, re
 		if err := ctx.Err(); err != nil {
 			return provider.Page{}, requests, err
 		}
+		if breaker != nil {
+			if err := breaker.Wait(ctx, profile, region); err != nil {
+				return provider.Page{}, requests, err
+			}
+		}
 		attempt++
 		started := time.Now()
 		page, err := read(maxRequests - requests)
@@ -510,13 +554,25 @@ func readPageWithRetry(ctx context.Context, maxRequests, minReadRequests int, re
 		}
 		requests += max(1, page.Requests)
 		if err == nil {
+			if breaker != nil {
+				breaker.RecordSuccess(profile, region)
+			}
 			return page, requests, nil
 		}
 		var providerErr *provider.Error
-		if !errors.As(err, &providerErr) || !providerErr.Retryable || requests+max(max(1, minReadRequests), page.Requests) > maxRequests {
+		if !errors.As(err, &providerErr) || !providerErr.Retryable {
+			return page, requests, err
+		}
+		if breaker != nil {
+			breaker.RecordRetryable(profile, region, providerErr.Code)
+		}
+		if attempt >= maxReadAttempts || requests+max(max(1, minReadRequests), page.Requests) > maxRequests {
 			return page, requests, err
 		}
 		delay := min(time.Second, 100*time.Millisecond<<min(attempt-1, 4))
+		if jitter != nil {
+			delay = jitter(delay)
+		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():

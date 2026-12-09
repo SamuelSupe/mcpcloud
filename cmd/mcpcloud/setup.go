@@ -50,6 +50,9 @@ func initConfig(args []string, input io.Reader, output io.Writer) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("usage: mcpcloud init [--config PATH] [--offline] [--timeout 30s]")
 	}
+	if err := validateConfigFlag(flags, *path); err != nil {
+		return err
+	}
 	if err := setupTimeout(*timeout); err != nil {
 		return err
 	}
@@ -116,6 +119,8 @@ func runDiagnosis(ctx context.Context, cfg config.Config, names []string, offlin
 		return setup.DoctorReport{}, fmt.Errorf("provider configuration is invalid; run validate-config")
 	}
 	runner := probe.NewRunner(registry, engine.New(registry, cfg.Limits))
+	runner.SetConcurrency(cfg.Limits.Concurrency)
+	runner.SetMaxPageSize(cfg.Limits.MaxPageSize)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return setup.Diagnose(ctx, cfg, names, offline, runner)
@@ -134,6 +139,9 @@ func doctor(args []string, output io.Writer) error {
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("doctor does not accept positional arguments")
+	}
+	if err := validateConfigFlag(flags, *path); err != nil {
+		return err
 	}
 	if *all && strings.TrimSpace(*name) != "" {
 		return fmt.Errorf("--profile and --all cannot be combined")

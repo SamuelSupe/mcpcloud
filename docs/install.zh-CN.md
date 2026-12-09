@@ -6,35 +6,35 @@ MCPCloud 提供七云资源、服务详情、监控和费用查询，可以直�
 
 | 系统 / 架构 | 程序包 | 适用设备 |
 | --- | --- | --- |
-| Windows amd64 | `mcpcloud_v0.4.1_windows_amd64.zip` | Intel / AMD 64 位 Windows |
-| Windows arm64 | `mcpcloud_v0.4.1_windows_arm64.zip` | 高通 Snapdragon 等 ARM64 Windows 设备 |
-| Linux amd64 | `mcpcloud_v0.4.1_linux_amd64.tar.gz` | x86_64 Linux 服务器 |
-| Linux arm64 | `mcpcloud_v0.4.1_linux_arm64.tar.gz` | aarch64 Linux 服务器 |
+| Windows amd64 | `mcpcloud_v0.5.0_windows_amd64.zip` | Intel / AMD 64 位 Windows |
+| Windows arm64 | `mcpcloud_v0.5.0_windows_arm64.zip` | 高通 Snapdragon 等 ARM64 Windows 设备 |
+| Linux amd64 | `mcpcloud_v0.5.0_linux_amd64.tar.gz` | x86_64 Linux 服务器 |
+| Linux arm64 | `mcpcloud_v0.5.0_linux_arm64.tar.gz` | aarch64 Linux 服务器 |
 
 Windows 的“设置 → 系统 → 系统信息 → 系统类型”可查看 x64 或 ARM64。amd64 同时适用于 Intel 和 AMD；ARM64 设备使用 arm64 包。下方 Windows 示例按 amd64 展示，ARM64 用户将文件名及解压目录中的 amd64 替换为 arm64。Linux 可用 `uname -m` 查看架构。程序包是可执行文件，无需安装 Go。Linux 程序以 `CGO_ENABLED=0` 构建，但访问云 API 仍需系统 CA 证书、正确时间和网络连接。Windows 请使用仍受支持的 64 位系统。
 
-本次不提供 Docker 镜像、32 位或 macOS 包。架构依据及后续镜像计划见 [平台说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.4.1/docs/release-platforms.md)。
+本次不提供 Docker 镜像、32 位或 macOS 包。架构依据及后续镜像计划见 [平台说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/release-platforms.md)。
 
 ## 2. 下载、校验、解压
 
-从 [v0.4.1 GitHub Release](https://github.com/SamuelSupe/mcpcloud/releases/tag/v0.4.1) 下载对应架构的压缩包和 `SHA256SUMS`。同一发布页也提供独立的 `INSTALL.zh-CN.md`。
+从 [v0.5.0 GitHub Release](https://github.com/SamuelSupe/mcpcloud/releases/tag/v0.5.0) 下载对应架构的压缩包和 `SHA256SUMS`。同一发布页也提供独立的 `INSTALL.zh-CN.md`。
 
 Windows PowerShell：
 
 ```powershell
-Get-FileHash .\mcpcloud_v0.4.1_windows_amd64.zip -Algorithm SHA256
+Get-FileHash .\mcpcloud_v0.5.0_windows_amd64.zip -Algorithm SHA256
 # 将 Hash 与 SHA256SUMS 中同名文件逐字比较，匹配后再解压。
-Expand-Archive .\mcpcloud_v0.4.1_windows_amd64.zip -DestinationPath .
-Set-Location .\mcpcloud_v0.4.1_windows_amd64
+Expand-Archive .\mcpcloud_v0.5.0_windows_amd64.zip -DestinationPath .
+Set-Location .\mcpcloud_v0.5.0_windows_amd64
 .\mcpcloud.exe version --json
 ```
 
 Linux（将 amd64 替换为实际下载的架构）：
 
 ```sh
-grep '  mcpcloud_v0.4.1_linux_amd64.tar.gz$' SHA256SUMS | sha256sum -c -
-tar -xzf mcpcloud_v0.4.1_linux_amd64.tar.gz
-cd mcpcloud_v0.4.1_linux_amd64
+grep '  mcpcloud_v0.5.0_linux_amd64.tar.gz$' SHA256SUMS | sha256sum -c -
+tar -xzf mcpcloud_v0.5.0_linux_amd64.tar.gz
+cd mcpcloud_v0.5.0_linux_amd64
 ./mcpcloud version --json
 ```
 
@@ -58,7 +58,7 @@ cd mcpcloud_v0.4.1_linux_amd64
 
 ## 4. 配置云账号和只读权限
 
-发布包提供 `init` 两步向导与 `doctor` 诊断，详见 [初始化指南](https://github.com/SamuelSupe/mcpcloud/blob/v0.4.1/docs/setup.zh-CN.md)。解压后可直接运行：
+发布包提供 `init` 两步向导与 `doctor` 诊断，详见 [初始化指南](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/setup.zh-CN.md)。解压后可直接运行：
 
 ```sh
 ./mcpcloud init --config ./config.yaml
@@ -78,7 +78,7 @@ cd mcpcloud_v0.4.1_linux_amd64
 | 华为云 | `HUAWEICLOUD_SDK_AK`、`HUAWEICLOUD_SDK_SK`；临时 OBS 身份设置 `HUAWEICLOUD_SDK_SECURITY_TOKEN` | 明确 Project ID / Region；RMS、CES、产品详情和 BSS 费用按需授予读取权限，并配置账单站点。 |
 | 火山引擎 | `VOLCENGINE_ACCESS_KEY_ID`、`VOLCENGINE_SECRET_ACCESS_KEY`，临时身份另用会话令牌 | 配置账号和地域范围，授予资源中心、监控、费用及所选固定详情的读取权限。 |
 
-权限接口参考：[权限清单](https://github.com/SamuelSupe/mcpcloud/blob/v0.4.1/docs/permissions.md)。该清单包含基础接口说明；准确操作目录以运行版本的 `cloud_schema` 为准。云凭证保存在外部环境、凭证文件或云原生身份系统中，不放入程序包、客户端对话或 Git。
+权限接口参考：[权限清单](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/permissions.md)。该清单包含基础接口说明；准确操作目录以运行版本的 `cloud_schema` 为准。云凭证保存在外部环境、凭证文件或云原生身份系统中，不放入程序包、客户端对话或 Git。
 
 腾讯云使用已验证的八类资源直查时，在 profile 的 `options` 中设置：
 
@@ -100,13 +100,13 @@ options:
 
 Windows 将 `./mcpcloud` 换为 `.\mcpcloud.exe`。`validate-config` 通过只表示配置可加载；`probe-profile` 验证有限的库存读取，不代表所有详情、监控和费用接口都已授权。
 
-可执行本机命令的 Agent 可以用 `configure` 非交互配置账号。先预览、按具体授权保存，再诊断和重连；见 [Agent 操作说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.4.1/docs/agent-setup.md)。这不会新增 MCP 配置工具；取得客户端接入授权后，可再执行 `client-config --client codex --install`。
+可执行本机命令的 Agent 可以用 `configure` 非交互配置账号。先预览、按具体授权保存，再诊断和重连；见 [Agent 操作说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/agent-setup.md)。这不会新增 MCP 配置工具；取得客户端接入授权后，可再执行 `client-config --client codex --install`。
 
 ## 5. 在终端直接查询
 
 `help` 是随程序提供的英文帮助，离线也可查看。将示例中的 profile、地域和原生操作参数替换为实际值。Windows PowerShell 将 `./mcpcloud` 换成 `.\mcpcloud.exe`，也可以用 `--file PATH` 传入 DSL 以简化引号处理。
 
-显式指定 `--config` 时，文件必须存在。DSL 和原生参数文件可使用带或不带 BOM 的 UTF-8，标准输入也支持这一格式。等待输入时可用 Ctrl+C 退出。
+显式指定 `--config` 时，路径不能为空且文件必须存在；`validate-config`、`serve`、`probe-profile`、`doctor` 等命令会拒绝多余的位置参数，避免静默回退默认配置。DSL 和原生参数文件可使用带或不带 BOM 的 UTF-8，标准输入也支持这一格式。等待输入时可用 Ctrl+C 退出。
 
 ```sh
 ./mcpcloud help
@@ -121,7 +121,7 @@ Windows 将 `./mcpcloud` 换为 `.\mcpcloud.exe`。`validate-config` 通过只�
 
 ### CLI 机器接口
 
-v0.4.1 的 `query` 和 `native-read` 在 stdout 输出一个 JSON 对象，审计和诊断写入 stderr。响应包括 `schema_version: 1`、`command`、`request_id`、`status` 和 `scope`。帮助命令输出英文文本。
+v0.5.0 的 `query` 和 `native-read` 在 stdout 输出一个 JSON 对象，审计和诊断写入 stderr。响应包括 `schema_version: 1`、`command`、`request_id`、`status` 和 `scope`。帮助命令输出英文文本。
 
 - `scope` 记录已知的 profile、provider、账号选择器、地域及原生操作。解析失败或尚未确定范围时，它可以是空对象。
 - `status: "ok"` 退出 `0`，`partial` 和 `failed` 退出 `1`。非成功响应带 `error.code`、`error.message`、`error.retryable`。配置、参数和原生读取错误也遵循此约定。
@@ -129,7 +129,7 @@ v0.4.1 的 `query` 和 `native-read` 在 stdout 输出一个 JSON 对象，审�
 - 原生读取沿用其审计请求 ID。成功时保留 `rows`、`scanned`、`requests` 和已有的 `next_cursor`。在发起云调用前失败时，响应也会分配请求 ID。
 - AWS Resource Explorer 达到上游查询上限时返回 `upstream_result_limit`。DSL 在 `coverage.incomplete` 与 `stats.truncated` 标记不完整，原生读取在 `incomplete` 标记并保留可用行和续页游标。
 
-v0.4.1 提供七云 `network_rules`。用 `mcpcloud schema --source network_rules --kind network_rule` 查询字段和权限，使用 `mcpcloud help dsl` 查看英文示例。安全组读取失败时，可从 `errors[].resource_id` 定位受影响的组并按需复核。
+v0.5.0 提供七云 `network_rules`。用 `mcpcloud schema --source network_rules --kind network_rule` 查询字段和权限，使用 `mcpcloud help dsl` 查看英文示例。安全组读取失败时，可从 `errors[].resource_id` 定位受影响的组并按需复核。
 
 七云均支持 `storage_access`。用 `mcpcloud schema --source storage_access` 查看各云的字段、权限和原生复核操作。脚本应结合 `attributes.evidence` 判断证据是否齐备，并检查 `coverage` 和 `errors`。缺失字段表示未知或不适用。 [存储权限查询示例](dsl.md#storage-access)
 
@@ -210,7 +210,7 @@ Windows 的 `command` 使用完整 exe 路径，JSON 中的反斜杠要写成 `\
 ./mcpcloud client-config --client codex --config ./config.yaml --install
 ```
 
-安装目标默认是 `$CODEX_HOME/config.toml` 或 `~/.codex/config.toml`，可用 `--codex-config PATH` 指定其他文件。同名冲突会报错，已有设置、注释和其他 MCP 服务器保留。安装不依赖 Codex CLI，也不会自动重启当前会话；需在 Codex 中重新连接后验证。凭证只通过 `env_vars` 引用，补充变量使用 `--env-var NAME`。完整状态、冲突处理和项目配置限制见 [初始化说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.4.1/docs/setup.zh-CN.md#codex-原生配置与自动接入)。
+安装目标默认是 `$CODEX_HOME/config.toml` 或 `~/.codex/config.toml`，可用 `--codex-config PATH` 指定其他文件。同名冲突会报错，已有设置、注释和其他 MCP 服务器保留。安装不依赖 Codex CLI，也不会自动重启当前会话；需在 Codex 中重新连接后验证。凭证只通过 `env_vars` 引用，补充变量使用 `--env-var NAME`。完整状态、冲突处理和项目配置限制见 [初始化说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/setup.zh-CN.md#codex-原生配置与自动接入)。
 
 手工接入也可使用 Codex CLI（已有同名项时先核对；环境变量转发另按 Codex 设置配置）：
 
@@ -295,7 +295,7 @@ metrics | scope provider in ("tencent"), profile in ("YOUR_PROFILE"), region in 
 
 脚本处理账单或大整数时，使用能保留十进制小数和整数精度的 JSON 解码器。Python 可使用 `json.loads(output, parse_float=decimal.Decimal)`。
 
-分页要继续使用返回的游标，直到没有继续页；`status=partial/failed` 或截断结果不能当作完整结果。更完整语法见 [DSL 说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.4.1/docs/dsl.md)。
+分页要继续使用返回的游标，直到没有继续页；`status=partial/failed` 或截断结果不能当作完整结果。更完整语法见 [DSL 说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/dsl.md)。
 
 ## 8. 常见问题与已知限制
 

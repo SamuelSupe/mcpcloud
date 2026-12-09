@@ -29,25 +29,45 @@ type token struct {
 	value any
 }
 
+const (
+	maxExprDepth = 128
+	maxExprNodes = 1024
+)
+
 type expressionParser struct {
 	tokens []token
 	pos    int
+	depth  int
+	nodes  int
+}
+
+func (p *expressionParser) countNode() error {
+	p.nodes++
+	if p.nodes > maxExprNodes {
+		return fmt.Errorf("expression exceeds maximum complexity (%d nodes)", maxExprNodes)
+	}
+	return nil
 }
 
 func parseExpression(input string) (Expr, error) {
+	expr, _, err := parseExpressionWithBudget(input, 0)
+	return expr, err
+}
+
+func parseExpressionWithBudget(input string, existingNodes int) (Expr, int, error) {
 	tokens, err := lexExpression(input)
 	if err != nil {
-		return nil, err
+		return nil, existingNodes, err
 	}
-	p := &expressionParser{tokens: tokens}
+	p := &expressionParser{tokens: tokens, nodes: existingNodes}
 	expr, err := p.parseOr()
 	if err != nil {
-		return nil, err
+		return nil, p.nodes, err
 	}
 	if p.peek().kind != tokenEOF {
-		return nil, fmt.Errorf("unexpected token %q", p.peek().text)
+		return nil, p.nodes, fmt.Errorf("unexpected token %q", p.peek().text)
 	}
-	return expr, nil
+	return expr, p.nodes, nil
 }
 
 func (p *expressionParser) parseOr() (Expr, error) {
@@ -56,6 +76,9 @@ func (p *expressionParser) parseOr() (Expr, error) {
 		return nil, err
 	}
 	for p.matchWord("or") {
+		if err := p.countNode(); err != nil {
+			return nil, err
+		}
 		right, err := p.parseAnd()
 		if err != nil {
 			return nil, err
@@ -71,6 +94,9 @@ func (p *expressionParser) parseAnd() (Expr, error) {
 		return nil, err
 	}
 	for p.matchWord("and") {
+		if err := p.countNode(); err != nil {
+			return nil, err
+		}
 		right, err := p.parseUnary()
 		if err != nil {
 			return nil, err
@@ -81,8 +107,16 @@ func (p *expressionParser) parseAnd() (Expr, error) {
 }
 
 func (p *expressionParser) parseUnary() (Expr, error) {
+	if p.depth >= maxExprDepth {
+		return nil, fmt.Errorf("expression exceeds maximum nesting depth %d", maxExprDepth)
+	}
 	if p.matchWord("not") {
+		if err := p.countNode(); err != nil {
+			return nil, err
+		}
+		p.depth++
 		inner, err := p.parseUnary()
+		p.depth--
 		if err != nil {
 			return nil, err
 		}
@@ -90,7 +124,9 @@ func (p *expressionParser) parseUnary() (Expr, error) {
 	}
 	if p.peek().kind == tokenLeftParen {
 		p.pos++
+		p.depth++
 		expr, err := p.parseOr()
+		p.depth--
 		if err != nil {
 			return nil, err
 		}
@@ -99,6 +135,9 @@ func (p *expressionParser) parseUnary() (Expr, error) {
 		}
 		p.pos++
 		return expr, nil
+	}
+	if err := p.countNode(); err != nil {
+		return nil, err
 	}
 	return p.parsePredicate()
 }
@@ -115,7 +154,7 @@ func (p *expressionParser) parsePredicate() (Expr, error) {
 	}
 	p.pos++
 	if op == "exists" {
-		return Predicate{Field: field.text, Operator: op}, nil
+		return newPredicate(field.text, op, nil), nil
 	}
 	if op == "in" {
 		if p.peek().kind != tokenLeftParen {
@@ -144,17 +183,18 @@ func (p *expressionParser) parsePredicate() (Expr, error) {
 			}
 		}
 		p.pos++
-		return Predicate{Field: field.text, Operator: op, Value: values}, nil
+		return newPredicate(field.text, op, values), nil
 	}
-	valid := map[string]bool{"==": true, "!=": true, ">": true, ">=": true, "<": true, "<=": true, "contains": true, "starts_with": true, "ends_with": true}
-	if !valid[op] {
+	switch op {
+	case "==", "!=", ">", ">=", "<", "<=", "contains", "starts_with", "ends_with":
+	default:
 		return nil, fmt.Errorf("unsupported operator %q", op)
 	}
 	value, err := p.parseValue()
 	if err != nil {
 		return nil, err
 	}
-	return Predicate{Field: field.text, Operator: op, Value: value}, nil
+	return newPredicate(field.text, op, value), nil
 }
 
 func (p *expressionParser) parseValue() (any, error) {
@@ -217,10 +257,7 @@ func lexExpression(input string) ([]token, error) {
 			}
 			raw := input[start : i+1]
 			i++
-			if quote == '\'' {
-				raw = "\"" + strings.ReplaceAll(raw[1:len(raw)-1], "\"", "\\\"") + "\""
-			}
-			value, err := strconv.Unquote(raw)
+			value, err := unquoteDSLString(raw, quote)
 			if err != nil {
 				return nil, err
 			}
@@ -260,17 +297,21 @@ func lexExpression(input string) ([]token, error) {
 			for i < len(input) && (unicode.IsLetter(rune(input[i])) || unicode.IsDigit(rune(input[i])) || strings.ContainsRune("_.", rune(input[i]))) {
 				i++
 			}
-			if i < len(input) && input[i] == '[' {
-				bracket := i
-				for i < len(input) && input[i] != ']' {
-					i++
+			for i < len(input) && input[i] == '[' {
+				if i+1 >= len(input) || (input[i+1] != '"' && input[i+1] != '\'') {
+					return nil, fmt.Errorf("field index must be quoted")
 				}
-				if i >= len(input) {
+				q := input[i+1]
+				j := i + 2
+				for j < len(input) && !(input[j] == q && j+1 < len(input) && input[j+1] == ']') {
+					j++
+				}
+				if j+1 >= len(input) {
 					return nil, fmt.Errorf("unterminated field index")
 				}
-				i++
-				if bracket+3 > i || (input[bracket+1] != '"' && input[bracket+1] != '\'') {
-					return nil, fmt.Errorf("field index must be quoted")
+				i = j + 2
+				for i < len(input) && (unicode.IsLetter(rune(input[i])) || unicode.IsDigit(rune(input[i])) || strings.ContainsRune("_.", rune(input[i]))) {
+					i++
 				}
 			}
 			word := input[start:i]
@@ -290,4 +331,38 @@ func lexExpression(input string) ([]token, error) {
 		return nil, fmt.Errorf("unexpected character %q", input[i])
 	}
 	return append(tokens, token{kind: tokenEOF}), nil
+}
+
+// unquoteDSLString decodes double-quoted and single-quoted DSL string literals safely,
+// properly handling escaped quotes (\' in single-quoted strings and \" in double-quoted strings)
+// and trailing escaped backslashes (e.g. "foo\\" or 'foo\\').
+func unquoteDSLString(raw string, quote byte) (string, error) {
+	if quote == '"' {
+		return strconv.Unquote(raw)
+	}
+	inner := raw[1 : len(raw)-1]
+	var b strings.Builder
+	b.Grow(len(inner) + 2)
+	b.WriteByte('"')
+	for i := 0; i < len(inner); i++ {
+		if inner[i] == '\\' && i+1 < len(inner) {
+			next := inner[i+1]
+			if next == '\'' {
+				b.WriteByte('\'')
+				i++
+				continue
+			}
+			b.WriteByte('\\')
+			b.WriteByte(next)
+			i++
+			continue
+		}
+		if inner[i] == '"' {
+			b.WriteString(`\"`)
+			continue
+		}
+		b.WriteByte(inner[i])
+	}
+	b.WriteByte('"')
+	return strconv.Unquote(b.String())
 }

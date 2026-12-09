@@ -65,6 +65,15 @@ func (c *Coordinator) Current(ctx context.Context) (Report, error) {
 		c.mu.Unlock()
 
 		// A shared refresh must outlive the initiating HTTP request, but stays bounded.
+		completed := false
+		defer func() {
+			if !completed {
+				c.mu.Lock()
+				c.refreshing = false
+				close(wait)
+				c.mu.Unlock()
+			}
+		}()
 		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
 		report, err := c.runner.Run(probeCtx, c.runner.Profiles())
 		cancel()
@@ -76,6 +85,7 @@ func (c *Coordinator) Current(ctx context.Context) (Report, error) {
 		c.expires = c.now().Add(c.ttl)
 		expires := c.expires
 		c.refreshing = false
+		completed = true
 		close(wait)
 		c.mu.Unlock()
 		report.ExpiresAt = &expires

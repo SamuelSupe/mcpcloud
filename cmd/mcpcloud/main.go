@@ -85,6 +85,12 @@ func probeProfile(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("probe-profile does not accept positional arguments")
+	}
+	if err := validateConfigFlag(flags, *configPath); err != nil {
+		return err
+	}
 	if (strings.TrimSpace(*profileName) == "") == !*all {
 		return errors.New("provide exactly one of --profile or --all")
 	}
@@ -107,6 +113,8 @@ func probeProfile(args []string) error {
 	queryEngine := engine.New(registry, cfg.Limits)
 	queryEngine.SetAuditSink(engine.NewSlogAuditSink(logger))
 	runner := probe.NewRunner(registry, queryEngine)
+	runner.SetConcurrency(cfg.Limits.Concurrency)
+	runner.SetMaxPageSize(cfg.Limits.MaxPageSize)
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	report, err := runner.Run(ctx, profiles)
@@ -129,6 +137,12 @@ func serve(args []string) error {
 	transport := flags.String("transport", "stdio", "stdio or http")
 	configPath := flags.String("config", "", "configuration file path")
 	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("serve does not accept positional arguments")
+	}
+	if err := validateConfigFlag(flags, *configPath); err != nil {
 		return err
 	}
 	cfg, err := load(*configPath)
@@ -159,6 +173,12 @@ func validateConfig(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("validate-config does not accept positional arguments")
+	}
+	if err := validateConfigFlag(flags, *configPath); err != nil {
+		return err
+	}
 	cfg, err := load(*configPath)
 	if err != nil {
 		return err
@@ -170,13 +190,26 @@ func validateConfig(args []string) error {
 	return nil
 }
 
-func load(path string) (config.Config, error) {
-	if path == "" {
-		defaultPath, err := config.DefaultPath()
-		if err != nil {
-			return config.Config{}, err
+func validateConfigFlag(flags *flag.FlagSet, value string) error {
+	set := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "config" {
+			set = true
 		}
-		path = defaultPath
+	})
+	if set && strings.TrimSpace(value) == "" {
+		return errors.New("--config path is empty")
 	}
-	return config.Load(path)
+	return nil
+}
+
+func load(path string) (config.Config, error) {
+	if path != "" {
+		return config.LoadRequired(path)
+	}
+	defaultPath, err := config.DefaultPath()
+	if err != nil {
+		return config.Config{}, err
+	}
+	return config.Load(defaultPath)
 }

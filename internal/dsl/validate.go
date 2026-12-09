@@ -8,6 +8,23 @@ import (
 	"mcpcloud/internal/model"
 )
 
+// subMinuteStepProviders lists providers supporting sub-minute metric steps and their allowed steps.
+var subMinuteStepProviders = map[model.Provider][]time.Duration{
+	model.ProviderTencent: {5 * time.Second, 10 * time.Second},
+}
+
+func allowsSubMinuteStep(providers []model.Provider, step time.Duration) bool {
+	if len(providers) != 1 {
+		return false
+	}
+	for _, allowed := range subMinuteStepProviders[providers[0]] {
+		if step == allowed {
+			return true
+		}
+	}
+	return false
+}
+
 func Validate(q Query) error {
 	if q.IncludeBackups && q.Source != model.SourceDatabasePosture {
 		return fmt.Errorf("include backups requires database_posture")
@@ -33,8 +50,7 @@ func Validate(q Query) error {
 			return fmt.Errorf("metrics range cannot exceed 31 days")
 		}
 		if q.Step != 0 && q.Step < time.Minute {
-			seconds := q.Step == 5*time.Second || q.Step == 10*time.Second
-			if !seconds || len(q.Scope.Providers) != 1 || q.Scope.Providers[0] != model.ProviderTencent {
+			if !allowsSubMinuteStep(q.Scope.Providers, q.Step) {
 				return fmt.Errorf("metrics step cannot be shorter than 1m unless explicitly scoped to provider tencent with step 5s or 10s")
 			}
 		}
@@ -264,16 +280,32 @@ func MetricSelectors(expr Expr) ([]string, bool) {
 	case LogicalExpr:
 		left, leftOK := MetricSelectors(value.Left)
 		right, rightOK := MetricSelectors(value.Right)
-		if value.Operator == "or" && (!leftOK || !rightOK) {
-			return nil, false
+		if value.Operator == "or" {
+			if !leftOK || !rightOK {
+				return nil, false
+			}
+			for _, selector := range right {
+				left = appendUnique(left, selector)
+			}
+			return left, true
 		}
-		if !leftOK && !rightOK {
-			return nil, false
+		// AND: if both sides constrain metric, intersect them to avoid unnecessary upstream calls.
+		if leftOK && rightOK {
+			var inter []string
+			for _, s := range left {
+				if contains(right, s) {
+					inter = appendUnique(inter, s)
+				}
+			}
+			return inter, true
 		}
-		for _, selector := range right {
-			left = appendUnique(left, selector)
+		if leftOK {
+			return left, true
 		}
-		return left, true
+		if rightOK {
+			return right, true
+		}
+		return nil, false
 	case NotExpr:
 		return nil, false
 	default:

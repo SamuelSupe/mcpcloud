@@ -19,7 +19,11 @@ import (
 	"mcpcloud/internal/model"
 )
 
-var regionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var (
+	regionPattern        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	gcpScopePattern      = regexp.MustCompile(`^(projects|folders|organizations)/[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+	gcpIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
+)
 
 type Config struct {
 	Server   ServerConfig       `yaml:"server" json:"server"`
@@ -102,13 +106,22 @@ func LoadRequired(path string) (Config, error) {
 }
 
 func load(path string, required bool) (Config, error) {
-	cfg := Default()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !required && errors.Is(err, os.ErrNotExist) {
-			return cfg, nil
+			return Default(), nil
 		}
 		return Config{}, fmt.Errorf("read config: %w", err)
+	}
+	return ParseBytes(data)
+}
+
+// ParseBytes decodes and validates YAML configuration from already-read bytes,
+// avoiding TOCTOU re-reads in atomic file writers.
+func ParseBytes(data []byte) (Config, error) {
+	cfg := Default()
+	if len(bytes.TrimSpace(data)) == 0 {
+		return cfg, nil
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
@@ -187,7 +200,7 @@ func (c Config) Validate() error {
 		if !credentialSourceAllowed(p.Provider, p.Credential.Source) {
 			return fmt.Errorf("profile %q provider %s does not support credential source %q", name, p.Provider, p.Credential.Source)
 		}
-		if p.Credential.RoleARN != "" && p.Provider != model.ProviderAWS {
+		if p.Credential.RoleARN != "" && !providerConfigSpecs[p.Provider].AllowRoleARN {
 			return fmt.Errorf("profile %q credential.role_arn is only supported for AWS", name)
 		}
 		if err := validateOptions(name, p.Provider, p.Options); err != nil {
@@ -222,43 +235,127 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// ProviderConfigSpec declares per-provider credential and option validation rules so new
+// cloud providers can be registered without modifying core validation flow.
+type ProviderConfigSpec struct {
+	CredentialSources map[string]bool
+	CredentialEnvKeys map[string]bool
+	AllowedOptions    map[string]bool
+	AllowRoleARN      bool
+	ValidateOptions   func(profileName string, options map[string]string) error
+}
+
+var providerConfigSpecs = map[model.Provider]ProviderConfigSpec{
+	model.ProviderAWS: {
+		CredentialSources: map[string]bool{"default": true, "profile": true, "env": true, "workload": true},
+		CredentialEnvKeys: map[string]bool{"AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true, "AWS_SESSION_TOKEN": true},
+		AllowedOptions:    map[string]bool{},
+		AllowRoleARN:      true,
+	},
+	model.ProviderGCP: {
+		CredentialSources: map[string]bool{"default": true, "env": true, "workload": true},
+		CredentialEnvKeys: map[string]bool{"GOOGLE_APPLICATION_CREDENTIALS": true},
+		AllowedOptions:    map[string]bool{"asset_scope": true, "audit_folder_ids": true, "billing_table": true, "billing_project": true, "billing_location": true},
+		ValidateOptions: func(name string, options map[string]string) error {
+			if scope, ok := options["asset_scope"]; ok && !gcpScopePattern.MatchString(scope) {
+				return fmt.Errorf("profile %q option asset_scope is invalid", name)
+			}
+			if rawFolders, ok := options["audit_folder_ids"]; ok {
+				for _, folder := range strings.Split(rawFolders, ",") {
+					id := strings.TrimSpace(folder)
+					if id == "" || strings.Trim(id, "0123456789") != "" {
+						return fmt.Errorf("profile %q option audit_folder_ids requires comma-separated numeric folder IDs", name)
+					}
+				}
+			}
+			if table, ok := options["billing_table"]; ok {
+				parts := strings.Split(table, ".")
+				if len(parts) != 3 || !validGCPIdentifier(parts[0]) || !validGCPIdentifier(parts[1]) || !validGCPIdentifier(parts[2]) {
+					return fmt.Errorf("profile %q option billing_table must be project.dataset.table using valid identifiers", name)
+				}
+			}
+			for _, key := range []string{"billing_project", "billing_location"} {
+				if v, ok := options[key]; ok && !validGCPIdentifier(v) {
+					return fmt.Errorf("profile %q option %s is invalid", name, key)
+				}
+			}
+			return nil
+		},
+	},
+	model.ProviderAzure: {
+		CredentialSources: map[string]bool{"default": true, "env": true, "workload": true},
+		CredentialEnvKeys: map[string]bool{"AZURE_TENANT_ID": true, "AZURE_CLIENT_ID": true, "AZURE_CLIENT_SECRET": true},
+		AllowedOptions:    map[string]bool{"audit_management_group_ids": true},
+	},
+	model.ProviderAlibaba: {
+		CredentialSources: map[string]bool{"default": true, "env": true},
+		CredentialEnvKeys: map[string]bool{"ALIBABA_CLOUD_ACCESS_KEY_ID": true, "ALIBABA_CLOUD_ACCESS_KEY_SECRET": true, "ALIBABA_CLOUD_SECURITY_TOKEN": true},
+		AllowedOptions:    map[string]bool{"resource_view": true},
+	},
+	model.ProviderHuawei: {
+		CredentialSources: map[string]bool{"env": true},
+		CredentialEnvKeys: map[string]bool{"HUAWEICLOUD_SDK_AK": true, "HUAWEICLOUD_SDK_SK": true, "HUAWEICLOUD_SDK_SECURITY_TOKEN": true, "HUAWEICLOUD_DOMAIN_ID": true},
+		AllowedOptions:    map[string]bool{"billing_site": true},
+		ValidateOptions: func(name string, options map[string]string) error {
+			if v, ok := options["billing_site"]; ok && v != "china" && v != "intl" {
+				return fmt.Errorf("profile %q option billing_site must be china or intl", name)
+			}
+			return nil
+		},
+	},
+	model.ProviderTencent: {
+		CredentialSources: map[string]bool{"default": true, "env": true},
+		CredentialEnvKeys: map[string]bool{"TENCENTCLOUD_SECRET_ID": true, "TENCENTCLOUD_SECRET_KEY": true, "TENCENTCLOUD_TOKEN": true},
+		AllowedOptions:    map[string]bool{"resource_view_id": true, "billing_currency": true, "resource_mode": true, "billing_source": true},
+		ValidateOptions: func(name string, options map[string]string) error {
+			if options["resource_mode"] == "direct" && options["resource_view_id"] != "" {
+				return fmt.Errorf("profile %q direct resources cannot use resource_view_id", name)
+			}
+			if options["billing_source"] == "intl_partner_customer" && options["billing_currency"] != "USD" {
+				return fmt.Errorf("profile %q international partner customer billing requires explicit billing_currency USD", name)
+			}
+			if v, ok := options["billing_source"]; ok && v != "billing" && v != "intl_partner_customer" {
+				return fmt.Errorf("profile %q billing_source must be billing or intl_partner_customer", name)
+			}
+			if v, ok := options["resource_mode"]; ok && v != "direct" && v != "cloudrc" {
+				return fmt.Errorf("profile %q resource_mode must be direct or cloudrc", name)
+			}
+			if v, ok := options["billing_currency"]; ok && !isCurrencyCode(v) {
+				return fmt.Errorf("profile %q option billing_currency must be a three-letter uppercase currency code", name)
+			}
+			return nil
+		},
+	},
+	model.ProviderVolcengine: {
+		CredentialSources: map[string]bool{"default": true, "env": true},
+		CredentialEnvKeys: map[string]bool{"VOLCENGINE_ACCESS_KEY_ID": true, "VOLCENGINE_SECRET_ACCESS_KEY": true, "VOLCENGINE_SESSION_TOKEN": true},
+		AllowedOptions:    map[string]bool{},
+	},
+}
+
+// RegisterProviderSpec registers or updates configuration validation rules for a provider.
+func RegisterProviderSpec(provider model.Provider, spec ProviderConfigSpec) {
+	providerConfigSpecs[provider] = spec
+}
+
 func validateOptions(name string, provider model.Provider, options map[string]string) error {
-	allowed := map[model.Provider]map[string]bool{
-		model.ProviderAWS:        {},
-		model.ProviderGCP:        {"asset_scope": true, "audit_folder_ids": true, "billing_table": true, "billing_project": true, "billing_location": true},
-		model.ProviderAzure:      {"audit_management_group_ids": true},
-		model.ProviderAlibaba:    {"resource_view": true},
-		model.ProviderHuawei:     {"billing_site": true},
-		model.ProviderTencent:    {"resource_view_id": true, "billing_currency": true, "resource_mode": true, "billing_source": true},
-		model.ProviderVolcengine: {},
-	}
-	if provider == model.ProviderTencent && options["resource_mode"] == "direct" && options["resource_view_id"] != "" {
-		return fmt.Errorf("profile %q direct resources cannot use resource_view_id", name)
-	}
-	if provider == model.ProviderTencent && options["billing_source"] == "intl_partner_customer" && options["billing_currency"] != "USD" {
-		return fmt.Errorf("profile %q international partner customer billing requires explicit billing_currency USD", name)
-	}
+	spec := providerConfigSpecs[provider]
 	for key, value := range options {
-		if provider == model.ProviderTencent && key == "billing_source" && value != "billing" && value != "intl_partner_customer" {
-			return fmt.Errorf("profile %q billing_source must be billing or intl_partner_customer", name)
-		}
-		if provider == model.ProviderTencent && key == "resource_mode" && value != "direct" && value != "cloudrc" {
-			return fmt.Errorf("profile %q resource_mode must be direct or cloudrc", name)
-		}
-		if !allowed[provider][key] {
+		if !spec.AllowedOptions[key] {
 			return fmt.Errorf("profile %q option %q is not allowed for provider %s", name, key, provider)
 		}
 		if strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\r\n\x00") {
 			return fmt.Errorf("profile %q option %q must be a non-empty single-line identifier", name, key)
 		}
-		if provider == model.ProviderHuawei && key == "billing_site" && value != "china" && value != "intl" {
-			return fmt.Errorf("profile %q option billing_site must be china or intl", name)
-		}
-		if provider == model.ProviderTencent && key == "billing_currency" && !isCurrencyCode(value) {
-			return fmt.Errorf("profile %q option billing_currency must be a three-letter uppercase currency code", name)
-		}
+	}
+	if spec.ValidateOptions != nil {
+		return spec.ValidateOptions(name, options)
 	}
 	return nil
+}
+
+func validGCPIdentifier(value string) bool {
+	return len(value) <= 1024 && gcpIdentifierPattern.MatchString(value)
 }
 
 func isCurrencyCode(value string) bool {
@@ -288,16 +385,7 @@ func validateStrings(name, field string, values []string) error {
 }
 
 func credentialSourceAllowed(provider model.Provider, source string) bool {
-	allowed := map[model.Provider]map[string]bool{
-		model.ProviderAWS:        {"default": true, "profile": true, "env": true, "workload": true},
-		model.ProviderGCP:        {"default": true, "env": true, "workload": true},
-		model.ProviderAzure:      {"default": true, "env": true, "workload": true},
-		model.ProviderAlibaba:    {"default": true, "env": true},
-		model.ProviderHuawei:     {"env": true},
-		model.ProviderTencent:    {"default": true, "env": true},
-		model.ProviderVolcengine: {"default": true, "env": true},
-	}
-	return allowed[provider][source]
+	return providerConfigSpecs[provider].CredentialSources[source]
 }
 
 func validateLoopback(listen string) error {
@@ -333,11 +421,12 @@ func validateCredential(name string, provider model.Provider, c Credential) erro
 	if len(c.RoleARN) > 2048 || strings.ContainsAny(c.RoleARN, "\r\n\x00") {
 		return fmt.Errorf("profile %q credential.role_arn must be bounded and single-line", name)
 	}
+	envKeys := providerConfigSpecs[provider].CredentialEnvKeys
 	for key, value := range c.Env {
 		if strings.TrimSpace(key) == "" || strings.TrimSpace(value) == "" {
 			return fmt.Errorf("profile %q credential.env requires non-empty names", name)
 		}
-		if !credentialEnvKeys[provider][key] {
+		if !envKeys[key] {
 			return fmt.Errorf("profile %q credential.env key %q is not supported for provider %s", name, key, provider)
 		}
 		if looksLikeSecret(value) {
@@ -345,30 +434,6 @@ func validateCredential(name string, provider model.Provider, c Credential) erro
 		}
 	}
 	return nil
-}
-
-var credentialEnvKeys = map[model.Provider]map[string]bool{
-	model.ProviderAWS: {
-		"AWS_ACCESS_KEY_ID": true, "AWS_SECRET_ACCESS_KEY": true, "AWS_SESSION_TOKEN": true,
-	},
-	model.ProviderGCP: {
-		"GOOGLE_APPLICATION_CREDENTIALS": true,
-	},
-	model.ProviderAzure: {
-		"AZURE_TENANT_ID": true, "AZURE_CLIENT_ID": true, "AZURE_CLIENT_SECRET": true,
-	},
-	model.ProviderAlibaba: {
-		"ALIBABA_CLOUD_ACCESS_KEY_ID": true, "ALIBABA_CLOUD_ACCESS_KEY_SECRET": true, "ALIBABA_CLOUD_SECURITY_TOKEN": true,
-	},
-	model.ProviderHuawei: {
-		"HUAWEICLOUD_SDK_AK": true, "HUAWEICLOUD_SDK_SK": true, "HUAWEICLOUD_SDK_SECURITY_TOKEN": true, "HUAWEICLOUD_DOMAIN_ID": true,
-	},
-	model.ProviderTencent: {
-		"TENCENTCLOUD_SECRET_ID": true, "TENCENTCLOUD_SECRET_KEY": true, "TENCENTCLOUD_TOKEN": true,
-	},
-	model.ProviderVolcengine: {
-		"VOLCENGINE_ACCESS_KEY_ID": true, "VOLCENGINE_SECRET_ACCESS_KEY": true, "VOLCENGINE_SESSION_TOKEN": true,
-	},
 }
 
 func looksLikeSecret(value string) bool {

@@ -31,7 +31,12 @@ func saveProfile(path, name string, profile config.Profile, expectedRevision *st
 	if expectedRevision != nil && configRevision(original, existed) != *expectedRevision {
 		return ErrConfigurationChanged
 	}
-	cfg, err := config.Load(path)
+	var cfg config.Config
+	if existed {
+		cfg, err = config.ParseBytes(original)
+	} else {
+		cfg = config.Default()
+	}
 	if err != nil {
 		return fmt.Errorf("existing configuration is invalid; it was not changed")
 	}

@@ -1,0 +1,30 @@
+package alibaba
+
+import (
+	"context"
+	alists "github.com/aliyun/alibaba-cloud-sdk-go/services/sts"
+	"mcpcloud/internal/config"
+	"mcpcloud/internal/model"
+	"mcpcloud/internal/providers/shared"
+)
+
+func init() {
+	shared.RegisterSetupDiscoverer(model.ProviderAlibaba, discoverAlibabaSetup)
+}
+
+func discoverAlibabaSetup(ctx context.Context, p config.Profile) (shared.SetupDiscovery, error) {
+	client, err := (&alibabaAdapter{profile: p}).client()
+	if err != nil {
+		return shared.SetupDiscovery{}, err
+	}
+	client.SetTransport(alibabaSafeTransport(ctx))
+	request := alists.CreateGetCallerIdentityRequest()
+	request.Scheme = "https"
+	request.Domain = "sts.cn-hangzhou.aliyuncs.com"
+	setAlibabaTimeout(ctx, request.RpcRequest)
+	response := alists.CreateGetCallerIdentityResponse()
+	if err := client.DoAction(request, response); err != nil {
+		return shared.SetupDiscovery{}, err
+	}
+	return shared.SetupDiscovery{Scopes: []string{response.AccountId}}, nil
+}

@@ -145,7 +145,8 @@ func Diagnose(ctx context.Context, cfg config.Config, names []string, offline bo
 		scope := Check{Name: "scope", Status: "not_checked", Message: "尚未验证资源行中的作用域。"}
 		if observation, ok := observations[result.Profile]; ok {
 			cloud.Operation = observation.Operation
-			if observation.Authenticated {
+			probeOK := observation.Authenticated && observation.Error == nil && observation.Status != probe.StatusNotReady
+			if probeOK {
 				cloud.Status = "pass"
 				cloud.Message = "所列库存操作已成功读取；不代表其他接口或所有区域均可访问。"
 			} else {
@@ -156,7 +157,7 @@ func Diagnose(ctx context.Context, cfg config.Config, names []string, offline bo
 				}
 				cloud.NextStep = probeNextStep(observation.Error)
 			}
-			if observation.ScopeVerified {
+			if observation.ScopeVerified && probeOK {
 				scope.Status = "pass"
 				scope.Message = "库存返回的资源提供了配置作用域的匹配证据。"
 			} else {
@@ -165,7 +166,7 @@ func Diagnose(ctx context.Context, cfg config.Config, names []string, offline bo
 				scope.NextStep = "确认账号/项目和区域，在其中选择已有资源；可拆分 profile 后重试。"
 			}
 			result.Status = probe.StatusNotReady
-			if observation.Authenticated {
+			if probeOK {
 				result.Status = probe.StatusDegraded
 				if observation.ScopeVerified {
 					result.Status = probe.StatusReady

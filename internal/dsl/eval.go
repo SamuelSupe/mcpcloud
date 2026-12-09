@@ -14,22 +14,68 @@ func ValueAt(row map[string]any, path string) (any, bool) {
 	if value, ok := row[path]; ok {
 		return value, true
 	}
-	parts := splitPath(path)
-	if len(parts) == 0 {
-		return nil, false
-	}
+	// Fast zero-allocation walk for paths without allocating a slice.
 	var current any = row
-	for _, part := range parts {
+	rest := path
+	for rest != "" {
 		m, ok := current.(map[string]any)
 		if !ok {
 			return nil, false
 		}
-		current, ok = m[part]
+		end := strings.IndexAny(rest, ".[")
+		if end < 0 {
+			val, ok := m[rest]
+			return val, ok
+		}
+		if end == 0 {
+			return nil, false
+		}
+		current, ok = m[rest[:end]]
 		if !ok {
 			return nil, false
 		}
+		rest = rest[end:]
+		for strings.HasPrefix(rest, "[") {
+			closeIdx := findBracketClose(rest)
+			if closeIdx < 3 {
+				return nil, false
+			}
+			m, ok = current.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			current, ok = m[rest[2:closeIdx-1]]
+			if !ok {
+				return nil, false
+			}
+			rest = rest[closeIdx+1:]
+		}
+		if rest == "" {
+			return current, true
+		}
+		if rest[0] != '.' || len(rest) == 1 {
+			return nil, false
+		}
+		rest = rest[1:]
 	}
-	return current, true
+	return nil, false
+}
+
+// findBracketClose finds the closing ']' of a quoted index like ["key"] or ['key'].
+func findBracketClose(s string) int {
+	if len(s) < 4 || s[0] != '[' {
+		return -1
+	}
+	quote := s[1]
+	if quote != '"' && quote != '\'' {
+		return -1
+	}
+	for i := 2; i < len(s); i++ {
+		if s[i] == quote && i+1 < len(s) && s[i+1] == ']' {
+			return i + 1
+		}
+	}
+	return -1
 }
 
 func splitPath(path string) []string {
@@ -45,8 +91,8 @@ func splitPath(path string) []string {
 		parts = append(parts, path[:end])
 		path = path[end:]
 		for strings.HasPrefix(path, "[") {
-			end = strings.IndexByte(path, ']')
-			if end < 3 || (path[1] != '"' && path[1] != '\'') || path[end-1] != path[1] {
+			end = findBracketClose(path)
+			if end < 3 {
 				return nil
 			}
 			parts = append(parts, path[2:end-1])
@@ -61,6 +107,34 @@ func splitPath(path string) []string {
 		path = path[1:]
 	}
 	return nil
+}
+
+// compareOrder establishes a strict total order consistent with valuesEqual and numeric.Compare:
+//   - When both operands are strings, lexicographic order is used so that quoted strings
+//     (e.g. "007" vs "7") satisfy (a <= b && b <= a) <=> (a == b) and transitivity.
+//   - Otherwise, numeric.Compare orders all finite numbers before non-numeric text,
+//     guaranteeing strict weak ordering with zero cycles (fixing "2" < "10" < "1a" < "2").
+func compareOrder(as string, aIsStr bool, es string, eIsStr bool, eNum numeric.Key) int {
+	if aIsStr && eIsStr {
+		return strings.Compare(as, es)
+	}
+	left := numeric.Parse(as)
+	return left.Compare(eNum)
+}
+
+func matchOrder(order int, op string) bool {
+	switch op {
+	case ">":
+		return order > 0
+	case ">=":
+		return order >= 0
+	case "<":
+		return order < 0
+	case "<=":
+		return order <= 0
+	default:
+		return false
+	}
 }
 
 func compare(actual any, op string, expected any) (bool, error) {
@@ -96,21 +170,11 @@ func compare(actual any, op string, expected any) (bool, error) {
 		return strings.HasPrefix(as, es), nil
 	case "ends_with":
 		return strings.HasSuffix(as, es), nil
-	}
-	order := strings.Compare(as, es)
-	left, right := numeric.Parse(as), numeric.Parse(es)
-	if left.Valid() && right.Valid() {
-		order = left.Compare(right)
-	}
-	switch op {
-	case ">":
-		return order > 0, nil
-	case ">=":
-		return order >= 0, nil
-	case "<":
-		return order < 0, nil
-	case "<=":
-		return order <= 0, nil
+	case ">", ">=", "<", "<=":
+		_, aStr := actual.(string)
+		_, eStr := expected.(string)
+		order := compareOrder(as, aStr, es, eStr, numeric.Parse(es))
+		return matchOrder(order, op), nil
 	default:
 		return false, fmt.Errorf("unsupported operator %q", op)
 	}
@@ -143,8 +207,26 @@ func scalarString(v any) (string, bool) {
 		return strconv.FormatBool(value), true
 	case json.Number:
 		return value.String(), true
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		return fmt.Sprint(value), true
+	case int:
+		return strconv.Itoa(value), true
+	case int64:
+		return strconv.FormatInt(value, 10), true
+	case int32:
+		return strconv.FormatInt(int64(value), 10), true
+	case int16:
+		return strconv.FormatInt(int64(value), 10), true
+	case int8:
+		return strconv.FormatInt(int64(value), 10), true
+	case uint:
+		return strconv.FormatUint(uint64(value), 10), true
+	case uint64:
+		return strconv.FormatUint(value, 10), true
+	case uint32:
+		return strconv.FormatUint(uint64(value), 10), true
+	case uint16:
+		return strconv.FormatUint(uint64(value), 10), true
+	case uint8:
+		return strconv.FormatUint(uint64(value), 10), true
 	case float32:
 		return strconv.FormatFloat(float64(value), 'f', -1, 32), true
 	case float64:

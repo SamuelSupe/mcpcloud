@@ -10,7 +10,7 @@ import (
 
 const lastSuccessfulBackup = "last_successful_backup_at"
 
-func (e *Engine) collectDatabaseBackups(ctx context.Context, reader provider.DatabaseBackupReader, target Target, operation, queryID string, row map[string]any, requestBudget, scanBudget int) (requests, scanned int, issue *model.QueryError) {
+func (e *Engine) collectDatabaseBackups(ctx context.Context, reader provider.DatabaseBackupReader, target Target, operation, queryID string, row map[string]any, reqBudget, scanBudget *targetBudget) (requests, scanned int, issue *model.QueryError) {
 	attrs, _ := row["attributes"].(map[string]any)
 	posture, _ := attrs["posture"].(map[string]any)
 	evidence, _ := attrs["evidence"].(map[string]any)
@@ -48,12 +48,18 @@ func (e *Engine) collectDatabaseBackups(ctx context.Context, reader provider.Dat
 		if err := ctx.Err(); err != nil {
 			return requests, scanned, makeIssue(err)
 		}
-		if requests >= requestBudget || scanned >= scanBudget {
+		availReq := reqBudget.available()
+		availScan := scanBudget.available()
+		if availReq <= 0 || availScan <= 0 {
 			return requests, scanned, makeIssue(&provider.Error{Code: "query_budget_exceeded", Message: "execution budget prevented a complete database backup history read"})
 		}
-		req.Limit = min(e.limits.MaxPageSize, scanBudget-scanned)
+		reqClaim := reqBudget.acquireClaim(min(3, availReq))
+		if reqClaim.total() <= 0 {
+			return requests, scanned, makeIssue(&provider.Error{Code: "query_budget_exceeded", Message: "execution budget prevented a complete database backup history read"})
+		}
+		req.Limit = min(e.limits.MaxPageSize, availScan)
 		var backupPage provider.DatabaseBackupPage
-		_, attempts, err := readPageWithRetry(ctx, min(3, requestBudget-requests), 1, func(int) (provider.Page, error) {
+		_, attempts, err := e.readPageGuarded(ctx, target.Profile, target.Region, reqClaim.total(), 1, func(int) (provider.Page, error) {
 			var err error
 			backupPage, err = reader.ReadDatabaseBackupPage(ctx, req)
 			if ctx.Err() != nil {
@@ -65,12 +71,13 @@ func (e *Engine) collectDatabaseBackups(ctx context.Context, reader provider.Dat
 			return provider.Page{Requests: 1, Scanned: backupPage.Scanned}, err
 		}, observe)
 		requests += attempts
-		remaining := scanBudget - scanned
-		scanned += min(remaining, backupPage.Scanned)
+		reqBudget.releaseClaim(reqClaim, reqClaim.total()-attempts)
+		scanClaim := scanBudget.acquireClaim(backupPage.Scanned)
+		scanned += scanClaim.total()
 		if err != nil {
 			return requests, scanned, makeIssue(err)
 		}
-		if backupPage.Scanned > remaining {
+		if backupPage.Scanned > scanClaim.total() {
 			return requests, scanned, makeIssue(&provider.Error{Code: "query_budget_exceeded", Message: "provider returned more database backup records than the remaining scan budget"})
 		}
 		timestamp := backupPage.LatestCompletedAt

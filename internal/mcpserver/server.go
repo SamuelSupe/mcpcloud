@@ -21,6 +21,7 @@ import (
 	"mcpcloud/internal/cloudops"
 	"mcpcloud/internal/config"
 	"mcpcloud/internal/engine"
+	"mcpcloud/internal/model"
 	"mcpcloud/internal/probe"
 	"mcpcloud/internal/provider"
 )
@@ -54,6 +55,8 @@ func New(cfg config.Config, registry *provider.Registry, logger *slog.Logger) *S
 	queryEngine := engine.New(registry, cfg.Limits)
 	operations := cloudops.New(registry, queryEngine, cfg.Limits, logger)
 	probeRunner := probe.NewRunner(registry, queryEngine)
+	probeRunner.SetConcurrency(cfg.Limits.Concurrency)
+	probeRunner.SetMaxPageSize(cfg.Limits.MaxPageSize)
 	probeTimeout := 15 * time.Second
 	if cfg.Limits.MaxTimeout > 0 && cfg.Limits.MaxTimeout < probeTimeout {
 		probeTimeout = cfg.Limits.MaxTimeout
@@ -86,7 +89,9 @@ func (s *Server) addTools() {
 }
 
 // The SDK applies output defaults by decoding dynamic rows into float64 and
-// re-encoding them. Validate a copy and transmit the original JSON in both MCP representations.
+// re-encoding them. Validate the typed row envelope directly on the hot path
+// (avoiding a full json.Unmarshal + reflection tree walk over every cell) and
+// transmit the original JSON in both MCP representations.
 func addRowTool[In, Out any](server *mcp.Server, tool *mcp.Tool, read func(context.Context, In) (Out, error)) {
 	schema, err := jsonschema.For[Out](nil)
 	if err != nil {
@@ -102,19 +107,47 @@ func addRowTool[In, Out any](server *mcp.Server, tool *mcp.Tool, read func(conte
 		if err != nil {
 			return nil, nil, err
 		}
-		raw, err := json.Marshal(out)
-		if err != nil {
-			return nil, nil, fmt.Errorf("marshal tool output: %w", err)
-		}
+		return encodeRowToolOutput(out, resolved)
+	})
+}
+
+func encodeRowToolOutput(out any, resolved *jsonschema.Resolved) (*mcp.CallToolResult, any, error) {
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return nil, nil, fmt.Errorf("marshal tool output: %w", err)
+	}
+	if err := validateRowToolOutput(out, raw, resolved); err != nil {
+		return nil, nil, fmt.Errorf("validate tool output: %w", err)
+	}
+	return &mcp.CallToolResult{StructuredContent: json.RawMessage(raw), Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil, nil
+}
+
+// validateRowToolOutput verifies output schema conformance without unmarshaling
+// dynamic row trees for known compile-time typed outputs (QueryResult / NativeOutput).
+// Because json.Marshal already validates finite JSON syntax and Go's type system
+// enforces every non-Rows struct field, only dynamic row entries need inspection.
+func validateRowToolOutput(out any, raw []byte, resolved *jsonschema.Resolved) error {
+	switch v := out.(type) {
+	case model.QueryResult:
+		return validateRowSlice(v.Rows)
+	case cloudops.NativeOutput:
+		return validateRowSlice(v.Rows)
+	default:
 		var check any
 		if err := json.Unmarshal(raw, &check); err != nil {
-			return nil, nil, err
+			return err
 		}
-		if err := resolved.Validate(check); err != nil {
-			return nil, nil, fmt.Errorf("validate tool output: %w", err)
+		return resolved.Validate(check)
+	}
+}
+
+func validateRowSlice(rows []map[string]any) error {
+	for i, row := range rows {
+		if row == nil {
+			return fmt.Errorf("rows[%d] must be a JSON object, got null", i)
 		}
-		return &mcp.CallToolResult{StructuredContent: json.RawMessage(raw), Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil, nil
-	})
+	}
+	return nil
 }
 
 func (s *Server) RunStdio(ctx context.Context) error { return s.mcp.Run(ctx, &mcp.StdioTransport{}) }
