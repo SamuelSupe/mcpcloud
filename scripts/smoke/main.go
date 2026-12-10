@@ -28,7 +28,7 @@ var checks []string
 func main() {
 	flag.StringVar(&binary, "binary", "", "extracted executable")
 	flag.StringVar(&runner, "runner", "", "optional executable prefix, e.g. qemu-aarch64-static")
-	flag.StringVar(&version, "version", "0.5.0", "expected version")
+	flag.StringVar(&version, "version", "0.6.0", "expected version")
 	flag.StringVar(&commit, "commit", "", "expected source commit")
 	flag.StringVar(&targetOS, "os", "", "expected target OS")
 	flag.StringVar(&targetArch, "arch", "", "expected target architecture")
@@ -121,6 +121,9 @@ func checkInit(response map[string]any) error {
 	s, ok := r["serverInfo"].(map[string]any)
 	if !ok || s["version"] != version {
 		return fmt.Errorf("MCP version mismatch")
+	}
+	if s["name"] != "cloudinquire" || s["title"] != "CloudInquire" {
+		return fmt.Errorf("MCP server identity mismatch")
 	}
 	return nil
 }
@@ -249,13 +252,13 @@ func httpSmoke() error {
 	}
 	addr := l.Addr().String()
 	l.Close()
-	tmp, err := os.CreateTemp("", "mcpcloud-smoke-*.yaml")
+	tmp, err := os.CreateTemp("", "cloudinquire-smoke-*.yaml")
 	if err != nil {
 		return err
 	}
 	path := tmp.Name()
 	defer os.Remove(path)
-	fmt.Fprintf(tmp, "profiles:\n  release-placeholder:\n    provider: aws\n    credential:\n      source: default\n    scopes:\n      accounts: [\"123456789012\"]\n    regions: [us-east-1]\nserver:\n  listen: %s\n  auth_token_env: MCPCLOUD_RELEASE_SMOKE_TOKEN\n", addr)
+	fmt.Fprintf(tmp, "profiles:\n  release-placeholder:\n    provider: aws\n    credential:\n      source: default\n    scopes:\n      accounts: [\"123456789012\"]\n    regions: [us-east-1]\nserver:\n  listen: %s\n", addr)
 	if err = tmp.Close(); err != nil {
 		return err
 	}
@@ -265,7 +268,7 @@ func httpSmoke() error {
 	}
 	token := hex.EncodeToString(secret)
 	c := cmd("serve", "--transport", "http", "--config", path)
-	c.Env = append(os.Environ(), "MCPCLOUD_RELEASE_SMOKE_TOKEN="+token)
+	c.Env = append(os.Environ(), "CLOUDINQUIRE_AUTH_TOKEN="+token)
 	var stderr bytes.Buffer
 	c.Stderr = &stderr
 	if err = c.Start(); err != nil {

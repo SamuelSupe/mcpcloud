@@ -8,7 +8,7 @@ Use Go 1.26.5 and a clean checkout of the integration commit:
 
 ```powershell
 go test ./...
-go build -trimpath -buildvcs=false -o mcpcloud.azure-gcp-integration.exe ./cmd/mcpcloud
+go build -trimpath -buildvcs=false -o cloudinquire.azure-gcp-integration.exe ./cmd/cloudinquire
 ```
 
 The explicit flags permit binary hash comparison between clean checkouts on the same OS/architecture and toolchain. The earlier validation binaries used default build flags and a different source baseline; their hashes are not expected to match the integration build.
@@ -17,10 +17,10 @@ The explicit flags permit binary hash comparison between clean checkouts on the 
 
 Copy the separately reviewed validation configuration into an isolated candidate configuration. Keep resource scope restricted to the approved subscription/project, use a distinct loopback listen port, and set `allowed_hosts` to that port. Actual validated credentials remain in external files or environment variables; never commit them or include them in an artifact package.
 
-Azure uses the configured Entra identity through `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_CLIENT_SECRET`. GCP uses the external file referenced by `GOOGLE_APPLICATION_CREDENTIALS`. Load the MCP bearer through the configured `auth_token_env` (`MCPCLOUD_AUTH_TOKEN` in the local validation configuration).
+Azure uses the configured Entra identity through `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_CLIENT_SECRET`. GCP uses the external file referenced by `GOOGLE_APPLICATION_CREDENTIALS`. Load the MCP bearer through the configured `auth_token_env` (`CLOUDINQUIRE_AUTH_TOKEN` in the local validation configuration).
 
 ```powershell
-./mcpcloud.azure-gcp-integration.exe serve --transport http --config ./config.azure-gcp.integration.yaml
+./cloudinquire.azure-gcp-integration.exe serve --transport http --config ./config.azure-gcp.integration.yaml
 ```
 
 Use the local credential-loading launcher when operating in the existing validation workspace; the artifact package deliberately excludes that launcher's referenced credentials. Discover the running candidate's operations with `cloud_schema`. Avoid pointing a desktop client at the candidate until startup and intended profile scope have been checked.
@@ -40,7 +40,7 @@ The provider filters costs to the configured business project. This SQL filter d
 
 Use the already validated read identity instead of Owner credentials for runtime queries. Inventory/metrics and named service reads require their corresponding read permissions in the configured scope. The additional tested boundaries are:
 
-- Azure Blob object listing: data-plane read/list access to the selected container, separate from ARM management Reader access. No storage account keys are needed by MCPCloud.
+- Azure Blob object listing: data-plane read/list access to the selected container, separate from ARM management Reader access. No storage account keys are needed by CloudInquire.
 - Azure AKS: permission to obtain the cluster-user Entra configuration and Kubernetes/RBAC read permissions for actual Nodes and Pods in the selected cluster. Local/admin credentials and exec plugin execution are rejected.
 - GCP GKE: cluster metadata read and Kubernetes Node/Pod list access. The current implementation requires the tested public IP endpoint and validates the cluster CA.
 - GCP backend health: read access to the selected BackendService; the fixed POST `getHealth` is a read operation, not a resource mutation.

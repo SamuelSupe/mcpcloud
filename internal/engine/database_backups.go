@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 const lastSuccessfulBackup = "last_successful_backup_at"

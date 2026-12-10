@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"strings"
 	"testing"
 )

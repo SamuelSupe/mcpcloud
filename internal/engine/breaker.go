@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 type breakerKey struct {

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 type probeTestAdapter struct {

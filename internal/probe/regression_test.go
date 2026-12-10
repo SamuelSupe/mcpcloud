@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/engine"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/engine"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 type gcpFolderStubAdapter struct {

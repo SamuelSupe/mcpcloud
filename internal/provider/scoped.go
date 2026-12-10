@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 const (

@@ -7,9 +7,9 @@ import (
 	sts "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/sts/v1"
 	stsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/sts/v1/model"
 	stsregion "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/sts/v1/region"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"regexp"
 	"strings"
 )

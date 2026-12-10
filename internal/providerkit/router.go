@@ -3,7 +3,7 @@ package providerkit
 import (
 	"context"
 
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 // NativeHandler serves a single registered read-only native operation.

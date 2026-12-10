@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/requests"
 	alikms "github.com/aliyun/alibaba-cloud-sdk-go/services/kms"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strings"
 )
 

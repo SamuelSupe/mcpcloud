@@ -2,9 +2,9 @@ package gcp
 
 import (
 	"context"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func init() {

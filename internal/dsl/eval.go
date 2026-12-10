@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"mcpcloud/internal/numeric"
+	"github.com/SamuelSupe/cloudinquire/internal/numeric"
 )
 
 func ValueAt(row map[string]any, path string) (any, bool) {

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"net/netip"
 	"regexp"
 	"slices"

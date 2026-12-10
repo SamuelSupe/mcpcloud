@@ -1,8 +1,8 @@
 package shared
 
 import (
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 const AwsRDSBackupEventsOperation = "aws.rds.list_database_backup_completion_events"

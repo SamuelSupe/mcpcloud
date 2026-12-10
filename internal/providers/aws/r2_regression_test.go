@@ -7,10 +7,10 @@ import (
 	awsbase "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func TestAWSReturnRoutesMatchesCanonicalIPv6(t *testing.T) {

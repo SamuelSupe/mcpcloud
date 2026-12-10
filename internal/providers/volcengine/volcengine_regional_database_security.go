@@ -4,8 +4,8 @@ import (
 	"context"
 	"github.com/volcengine/volcengine-go-sdk/service/rdsmysqlv2"
 	volcrequest "github.com/volcengine/volcengine-go-sdk/volcengine/request"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"net/http"
 )
 

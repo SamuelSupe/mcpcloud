@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"mcpcloud/internal/engine"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/engine"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 const (

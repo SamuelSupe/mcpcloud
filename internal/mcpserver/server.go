@@ -17,13 +17,13 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"mcpcloud/internal/buildinfo"
-	"mcpcloud/internal/cloudops"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/engine"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/probe"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/buildinfo"
+	"github.com/SamuelSupe/cloudinquire/internal/cloudops"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/engine"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/probe"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 type Server struct {
@@ -62,7 +62,13 @@ func New(cfg config.Config, registry *provider.Registry, logger *slog.Logger) *S
 		probeTimeout = cfg.Limits.MaxTimeout
 	}
 	s := &Server{cfg: cfg, registry: registry, operations: operations, probe: probeRunner, readiness: probe.NewCoordinator(probeRunner, time.Minute, probeTimeout), logger: logger}
-	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "mcpcloud", Version: buildinfo.Version}, &mcp.ServerOptions{Logger: logger})
+	s.mcp = mcp.NewServer(&mcp.Implementation{
+		Name:        "cloudinquire",
+		Title:       "CloudInquire",
+		Description: "Read-only queries for multi-cloud environments",
+		WebsiteURL:  "https://github.com/SamuelSupe/cloudinquire",
+		Version:     buildinfo.Version,
+	}, &mcp.ServerOptions{Logger: logger})
 	s.addTools()
 	return s
 }
@@ -221,7 +227,7 @@ func bearer(token string, next http.Handler) http.Handler {
 		expected := sha256.Sum256([]byte("Bearer " + token))
 		provided := sha256.Sum256([]byte(r.Header.Get("Authorization")))
 		if subtle.ConstantTimeCompare(expected[:], provided[:]) != 1 {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="mcpcloud"`)
+			w.Header().Set("WWW-Authenticate", `Bearer realm="cloudinquire"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

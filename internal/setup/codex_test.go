@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/pelletier/go-toml/v2"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 func TestCodexGenerationUsesValidatedPathsAndCredentialReferences(t *testing.T) {
@@ -96,7 +96,7 @@ func TestCodexEnvironmentCoversCloudReferencesAndSkipsDisabledProfiles(t *testin
 }
 
 func TestInstallCodexPreservesSettingsAndIsIdempotent(t *testing.T) {
-	snippet := []byte("[mcp_servers.cloud]\ncommand = '/bin/mcpcloud'\nargs = ['serve', '--config', '/config space.yaml']\nenv_vars = ['ADC_PATH']\n")
+	snippet := []byte("[mcp_servers.cloud]\ncommand = '/bin/cloudinquire'\nargs = ['serve', '--config', '/config space.yaml']\nenv_vars = ['ADC_PATH']\n")
 	original := []byte("# Keep all user settings\nmodel = 'my-model'\n[mcp_servers]\n[mcp_servers.\"other.server\"]\nurl = 'https://example.test/mcp' # keep comment\n[mcp_servers.\"other.server\".http_headers]\nAuthorization = 'existing-secret'\n[projects.\"/work/repo\"]\ntrust_level = 'trusted'\n")
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, original, 0640); err != nil {
@@ -144,12 +144,12 @@ func TestInstallCodexPreservesSettingsAndIsIdempotent(t *testing.T) {
 }
 
 func TestCodexInstallRejectsConflictsWithoutChangingFile(t *testing.T) {
-	snippet := []byte("[mcp_servers.cloud]\ncommand = '/bin/mcpcloud'\nargs = ['serve']\n")
+	snippet := []byte("[mcp_servers.cloud]\ncommand = '/bin/cloudinquire'\nargs = ['serve']\n")
 	for _, original := range []string{
 		"[mcp_servers.cloud]\nurl = 'https://example.test/mcp'\n",
 		"[mcp_servers.cloud]\ncommand = '/other/program'\nargs = ['serve']\n",
-		"[mcp_servers.cloud]\ncommand = '/bin/mcpcloud'\nargs = ['serve', '--config', '/other.yaml']\n",
-		"[mcp_servers.cloud]\ncommand = '/bin/mcpcloud'\nargs = ['serve']\nexperimental_environment = 'remote'\n",
+		"[mcp_servers.cloud]\ncommand = '/bin/cloudinquire'\nargs = ['serve', '--config', '/other.yaml']\n",
+		"[mcp_servers.cloud]\ncommand = '/bin/cloudinquire'\nargs = ['serve']\nexperimental_environment = 'remote'\n",
 		"secret = 'secret-value\n",
 		"mcp_servers = 7\n",
 		"mcp_servers = { other = {command = 'other'} }\n",
@@ -175,7 +175,7 @@ func TestCodexInstallPathAndWriteBoundaries(t *testing.T) {
 	if err != nil || path != filepath.Join(home, "config.toml") {
 		t.Fatalf("Codex home resolution: %q %v", path, err)
 	}
-	snippet := []byte("[mcp_servers.cloud]\ncommand = '/bin/mcpcloud'\nargs = ['serve']\n")
+	snippet := []byte("[mcp_servers.cloud]\ncommand = '/bin/cloudinquire'\nargs = ['serve']\n")
 	result, err := InstallCodex("", "cloud", snippet)
 	if err != nil || result.ConfigPath != path {
 		t.Fatalf("new installation: %#v %v", result, err)

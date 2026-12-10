@@ -9,10 +9,10 @@ import (
 
 	vpcmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/vpc/v3/model"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 type r2HuaweiRT func(*http.Request) (*http.Response, error)

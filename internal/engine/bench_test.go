@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 func benchmarkCostRows(n int) []map[string]any {

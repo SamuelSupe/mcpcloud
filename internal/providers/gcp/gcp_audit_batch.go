@@ -2,8 +2,8 @@ package gcp
 
 import (
 	"context"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strings"
 )
 

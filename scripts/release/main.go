@@ -117,7 +117,7 @@ func build() error {
 	}
 	// Query packages linked into this executable, not unrelated modules in the
 	// complete module graph. Include the dependencies' distribution notices.
-	modules, err := command(*goTool, "list", "-deps", "-f", "{{if .Module}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}", "./cmd/mcpcloud")
+	modules, err := command(*goTool, "list", "-deps", "-f", "{{if .Module}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}", "./cmd/cloudinquire")
 	if err != nil {
 		return err
 	}
@@ -126,7 +126,7 @@ func build() error {
 	var notices []entry
 	for _, line := range strings.Split(modules, "\n") {
 		parts := strings.Split(strings.TrimSpace(line), "|")
-		if len(parts) != 3 || parts[0] == "mcpcloud" || seen[parts[0]] {
+		if len(parts) != 3 || parts[1] == "" || seen[parts[0]] {
 			continue
 		}
 		seen[parts[0]] = true
@@ -158,18 +158,18 @@ func build() error {
 	shared = append(shared, notices...)
 	var artifacts []artifact
 	for _, target := range []struct{ os, arch string }{{"windows", "amd64"}, {"windows", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
-		name := "mcpcloud_" + *version + "_" + target.os + "_" + target.arch
+		name := "cloudinquire_" + *version + "_" + target.os + "_" + target.arch
 		work := filepath.Join(*out, "work", target.os+"_"+target.arch)
 		if err := os.MkdirAll(work, 0755); err != nil {
 			return err
 		}
-		binaryName := "mcpcloud"
+		binaryName := "cloudinquire"
 		if target.os == "windows" {
 			binaryName += ".exe"
 		}
 		binary := filepath.Join(work, binaryName)
-		ld := "-s -w -X mcpcloud/internal/buildinfo.Version=" + strings.TrimPrefix(*version, "v") + " -X mcpcloud/internal/buildinfo.Commit=" + commit + " -X mcpcloud/internal/buildinfo.BuildTime=" + built.Format(time.RFC3339)
-		cmd := exec.Command(*goTool, "build", "-trimpath", "-buildvcs=false", "-ldflags", ld, "-o", binary, "./cmd/mcpcloud")
+		ld := "-s -w -X github.com/SamuelSupe/cloudinquire/internal/buildinfo.Version=" + strings.TrimPrefix(*version, "v") + " -X github.com/SamuelSupe/cloudinquire/internal/buildinfo.Commit=" + commit + " -X github.com/SamuelSupe/cloudinquire/internal/buildinfo.BuildTime=" + built.Format(time.RFC3339)
+		cmd := exec.Command(*goTool, "build", "-trimpath", "-buildvcs=false", "-ldflags", ld, "-o", binary, "./cmd/cloudinquire")
 		for _, pair := range os.Environ() {
 			key := strings.SplitN(pair, "=", 2)[0]
 			if key != "GOOS" && key != "GOARCH" && key != "CGO_ENABLED" && key != "GOAMD64" && key != "GOARM64" {

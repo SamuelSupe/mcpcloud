@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	_ "mcpcloud/internal/providers"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	_ "github.com/SamuelSupe/cloudinquire/internal/providers"
 )
 
 func wizardInput(lines ...string) string { return strings.Join(lines, "\n") + "\n" }

@@ -2,4 +2,4 @@
 
 package providers
 
-import _ "mcpcloud/internal/providers/gcp"
+import _ "github.com/SamuelSupe/cloudinquire/internal/providers/gcp"

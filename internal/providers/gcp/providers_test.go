@@ -7,11 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/engine"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/engine"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"net/http"
 	"os"
 	"slices"
@@ -196,7 +196,7 @@ func TestGCPResourcesPushDownValidatedLocationQuery(t *testing.T) {
 	if err := os.WriteFile(credentialsPath, []byte(credentials), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	t.Setenv("MCPCLOUD_TEST_GCP_CREDENTIALS", credentialsPath)
+	t.Setenv("CLOUDINQUIRE_TEST_GCP_CREDENTIALS", credentialsPath)
 	oldTransport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })
 	var assetRequest *http.Request
@@ -213,7 +213,7 @@ func TestGCPResourcesPushDownValidatedLocationQuery(t *testing.T) {
 	adapter := &gcpAdapter{
 		name: "gcp-prod",
 		profile: config.Profile{
-			Credential: config.Credential{Source: "env", Env: map[string]string{"GOOGLE_APPLICATION_CREDENTIALS": "MCPCLOUD_TEST_GCP_CREDENTIALS"}},
+			Credential: config.Credential{Source: "env", Env: map[string]string{"GOOGLE_APPLICATION_CREDENTIALS": "CLOUDINQUIRE_TEST_GCP_CREDENTIALS"}},
 			Options:    map[string]string{"asset_scope": "projects/project-a"},
 		},
 	}
@@ -603,7 +603,7 @@ func TestGCPIAMProductUsesIAMCloudAssetEndpoint(t *testing.T) {
 	if err := os.WriteFile(credentialsPath, []byte(credentials), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	t.Setenv("MCPCLOUD_TEST_GCP_CREDENTIALS", credentialsPath)
+	t.Setenv("CLOUDINQUIRE_TEST_GCP_CREDENTIALS", credentialsPath)
 	oldTransport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })
 	var assetRequest *http.Request
@@ -620,7 +620,7 @@ func TestGCPIAMProductUsesIAMCloudAssetEndpoint(t *testing.T) {
 	adapter := &gcpAdapter{
 		name: "gcp-prod",
 		profile: config.Profile{
-			Credential: config.Credential{Source: "env", Env: map[string]string{"GOOGLE_APPLICATION_CREDENTIALS": "MCPCLOUD_TEST_GCP_CREDENTIALS"}},
+			Credential: config.Credential{Source: "env", Env: map[string]string{"GOOGLE_APPLICATION_CREDENTIALS": "CLOUDINQUIRE_TEST_GCP_CREDENTIALS"}},
 			Options:    map[string]string{"asset_scope": "projects/project-a"},
 		},
 	}

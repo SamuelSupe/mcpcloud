@@ -2,4 +2,4 @@
 
 package providers
 
-import _ "mcpcloud/internal/providers/tencent"
+import _ "github.com/SamuelSupe/cloudinquire/internal/providers/tencent"

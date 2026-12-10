@@ -9,10 +9,10 @@ import (
 	"sort"
 	"strings"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/probe"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/probe"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 type ReportRunner interface {
@@ -77,7 +77,7 @@ func Diagnose(ctx context.Context, cfg config.Config, names []string, offline bo
 		if missing := MissingEnvironment(p); len(missing) > 0 {
 			credential.Status = "fail"
 			credential.Message = "当前进程缺少环境变量：" + strings.Join(missing, ", ")
-			credential.NextStep = "在启动 mcpcloud 的进程环境中设置这些变量，再运行 doctor。"
+			credential.NextStep = "在启动 cloudinquire 的进程环境中设置这些变量，再运行 doctor。"
 			result.Status = probe.StatusNotReady
 		} else if p.Provider == model.ProviderGCP && p.Credential.Source == "env" {
 			key := p.Credential.Env["GOOGLE_APPLICATION_CREDENTIALS"]

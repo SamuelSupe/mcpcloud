@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/pelletier/go-toml/v2"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/setup"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/setup"
 )
 
 func TestOfflineSetupDoctorAndClientConfiguration(t *testing.T) {

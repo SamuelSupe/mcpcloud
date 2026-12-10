@@ -1,4 +1,9 @@
-# Changelog
+# CloudInquire Changelog
+
+## [v0.6.0](docs/releases/v0.6.0.md) — 2026-12-10
+
+- MCPCloud 更名为 CloudInquire。更新 CLI、MCP 服务标识、默认配置目录、Go 模块路径、GitHub 仓库和发行包。
+- 现有 YAML、DSL、MCP 工具和机器可读响应可继续使用。程序路径、默认配置和 HTTP 令牌变量的迁移步骤见[安装指南](docs/install.zh-CN.md#upgrade-from-mcpcloud)。
 
 ## [v0.5.0](docs/releases/v0.5.0.md) — 2026-12-09
 

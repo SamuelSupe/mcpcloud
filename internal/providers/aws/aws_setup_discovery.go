@@ -3,9 +3,9 @@ package aws
 import (
 	"context"
 	awssts "github.com/aws/aws-sdk-go-v2/service/sts"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func init() {

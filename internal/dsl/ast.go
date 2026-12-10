@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/numeric"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/numeric"
 )
 
 type Query struct {

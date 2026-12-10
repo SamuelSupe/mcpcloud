@@ -2,7 +2,7 @@ package shared
 
 import (
 	"context"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"time"
 )
 

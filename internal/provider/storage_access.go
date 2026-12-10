@@ -1,6 +1,6 @@
 package provider
 
-import "mcpcloud/internal/model"
+import "github.com/SamuelSupe/cloudinquire/internal/model"
 
 const AzureStorageAccessOperation = "azure.storage.blob_containers.list_access"
 const GCPStorageAccessOperation = "gcp.storage.buckets.list_access"

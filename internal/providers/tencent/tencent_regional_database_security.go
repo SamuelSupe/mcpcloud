@@ -2,8 +2,8 @@ package tencent
 
 import (
 	"context"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func (a *tencentAdapter) readDatabaseSecurity(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {

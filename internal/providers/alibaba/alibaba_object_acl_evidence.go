@@ -3,8 +3,8 @@ package alibaba
 import (
 	"context"
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func (a *alibabaAdapter) readOSSObjectACL(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {

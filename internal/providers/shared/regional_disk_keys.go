@@ -1,7 +1,7 @@
 package shared
 
 import (
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"regexp"
 )
 

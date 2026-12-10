@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 type stdioServer struct {

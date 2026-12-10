@@ -3,9 +3,9 @@ package huawei
 import (
 	"context"
 	"fmt"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"net/http"
 	"strings"
 	"testing"

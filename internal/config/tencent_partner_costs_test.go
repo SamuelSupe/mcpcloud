@@ -1,7 +1,7 @@
 package config
 
 import (
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"testing"
 )
 

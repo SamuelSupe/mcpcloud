@@ -3,7 +3,7 @@ package config
 import (
 	"testing"
 
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 func TestGCPConfigValidateRejectsInjectionAndTraversal(t *testing.T) {

@@ -2,10 +2,10 @@ package azure
 
 import (
 	"context"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/providerkit"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/providerkit"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func init() {

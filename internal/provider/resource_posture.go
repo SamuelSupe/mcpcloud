@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 const (

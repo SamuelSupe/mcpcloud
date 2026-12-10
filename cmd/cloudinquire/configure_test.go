@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/setup"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/setup"
 )
 
 const configureGCPRequest = `{"name":"agent-demo","profile":{"provider":"gcp","credential":{"source":"default"},"scopes":{"projects":["demo-project"]},"regions":["us-central1"],"services":["compute"]}}`

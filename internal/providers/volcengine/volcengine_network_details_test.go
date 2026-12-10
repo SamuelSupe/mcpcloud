@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"github.com/volcengine/volcengine-go-sdk/service/natgateway"
 	volc "github.com/volcengine/volcengine-go-sdk/volcengine"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strings"
 	"testing"
 )

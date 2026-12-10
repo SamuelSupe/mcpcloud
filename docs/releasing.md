@@ -4,13 +4,13 @@
 
 ```sh
 go test -count=1 ./...
-go run ./scripts/release --version v0.5.0 --out dist/v0.5.0
+go run ./scripts/release --version v0.6.0 --out dist/v0.6.0
 ```
 
 如需从源码按需裁剪单云或多云二进制（不用于正式七云发行包），可组合使用 `no_aws`、`no_gcp`、`no_azure`、`no_alibaba`、`no_huawei`、`no_tencent`、`no_volcengine` 构建标签：
 
 ```sh
-go build -tags "no_gcp no_azure no_alibaba no_huawei no_tencent no_volcengine" ./cmd/mcpcloud
+go build -tags "no_gcp no_azure no_alibaba no_huawei no_tencent no_volcengine" ./cmd/cloudinquire
 ```
 
 构建工具只打包固定白名单：程序、README、安装 / 初始化 / Agent 操作 / 配置说明、配置示例、权限 / DSL / 平台说明、更新说明、实际链接依赖的版本列表及其许可 / NOTICE 文件。不复制部署目录、凭证、私有资源记录或当前主机环境文件。Linux 使用静态 Go 构建；四平台内嵌同一源提交和提交 UTC 时间。
@@ -24,7 +24,7 @@ v0.3.0 的 smoke 另在隔离环境中运行内置英文帮助和直接查询入
 解压后验证实际包内的程序，而非工作树旧程序：
 
 ```sh
-go run ./scripts/smoke --binary /absolute/path/extracted/mcpcloud --version 0.5.0 --commit FULL_RELEASE_COMMIT --os linux --arch amd64 --out verification-linux-amd64.json
+go run ./scripts/smoke --binary /absolute/path/extracted/cloudinquire --version 0.6.0 --commit FULL_RELEASE_COMMIT --os linux --arch amd64 --out verification-linux-amd64.json
 ```
 
 Windows 指定 exe、`--os windows --arch amd64` 或 `--arch arm64`，须在对应架构主机运行。Linux ARM64 若使用仿真，在 Linux amd64 主机添加 `--runner /absolute/path/qemu-aarch64-static --os linux --arch arm64`；结果必须标明仿真。检查不需要云账号，不执行云读取或修改。

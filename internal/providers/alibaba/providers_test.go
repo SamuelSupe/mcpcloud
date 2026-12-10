@@ -5,9 +5,9 @@ import (
 	alics "github.com/aliyun/alibaba-cloud-sdk-go/services/cs"
 	aliecs "github.com/aliyun/alibaba-cloud-sdk-go/services/ecs"
 	alirds "github.com/aliyun/alibaba-cloud-sdk-go/services/rds"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"testing"
 )
 

@@ -3,7 +3,7 @@ package tencent
 import (
 	"context"
 	tencent "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func (signed tencentGroupRuleClient) keyManager(ctx context.Context, credentials tencent.CredentialIface, region, key string) (string, int, error) {

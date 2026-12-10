@@ -2,8 +2,8 @@ package shared
 
 import (
 	"encoding/json"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"slices"
 	"strings"
 )

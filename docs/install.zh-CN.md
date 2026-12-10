@@ -1,44 +1,53 @@
-# MCPCloud 安装与使用说明
+# CloudInquire 安装与使用说明
 
-MCPCloud 提供七云资源、服务详情、监控和费用查询，可以直接在终端运行，也可以接入 MCP 客户端。云凭证在运行 MCPCloud 的主机上配置，不随程序包分发。
+CloudInquire 是多云只读查询工具，可通过统一查询语言查看七家云平台的资源、配置、权限、指标和成本。可以直接在终端运行，也可以接入 MCP 客户端。云凭证在运行 CloudInquire 的主机上配置，不随程序包分发。
 
 ## 1. 选择程序包
 
 | 系统 / 架构 | 程序包 | 适用设备 |
 | --- | --- | --- |
-| Windows amd64 | `mcpcloud_v0.5.0_windows_amd64.zip` | Intel / AMD 64 位 Windows |
-| Windows arm64 | `mcpcloud_v0.5.0_windows_arm64.zip` | 高通 Snapdragon 等 ARM64 Windows 设备 |
-| Linux amd64 | `mcpcloud_v0.5.0_linux_amd64.tar.gz` | x86_64 Linux 服务器 |
-| Linux arm64 | `mcpcloud_v0.5.0_linux_arm64.tar.gz` | aarch64 Linux 服务器 |
+| Windows amd64 | `cloudinquire_v0.6.0_windows_amd64.zip` | Intel / AMD 64 位 Windows |
+| Windows arm64 | `cloudinquire_v0.6.0_windows_arm64.zip` | 高通 Snapdragon 等 ARM64 Windows 设备 |
+| Linux amd64 | `cloudinquire_v0.6.0_linux_amd64.tar.gz` | x86_64 Linux 服务器 |
+| Linux arm64 | `cloudinquire_v0.6.0_linux_arm64.tar.gz` | aarch64 Linux 服务器 |
 
 Windows 的“设置 → 系统 → 系统信息 → 系统类型”可查看 x64 或 ARM64。amd64 同时适用于 Intel 和 AMD；ARM64 设备使用 arm64 包。下方 Windows 示例按 amd64 展示，ARM64 用户将文件名及解压目录中的 amd64 替换为 arm64。Linux 可用 `uname -m` 查看架构。程序包是可执行文件，无需安装 Go。Linux 程序以 `CGO_ENABLED=0` 构建，但访问云 API 仍需系统 CA 证书、正确时间和网络连接。Windows 请使用仍受支持的 64 位系统。
 
-本次不提供 Docker 镜像、32 位或 macOS 包。架构依据及后续镜像计划见 [平台说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/release-platforms.md)。
+本次不提供 Docker 镜像、32 位或 macOS 包。架构依据及后续镜像计划见 [平台说明](https://github.com/SamuelSupe/cloudinquire/blob/v0.6.0/docs/release-platforms.md)。
 
 ## 2. 下载、校验、解压
 
-从 [v0.5.0 GitHub Release](https://github.com/SamuelSupe/mcpcloud/releases/tag/v0.5.0) 下载对应架构的压缩包和 `SHA256SUMS`。同一发布页也提供独立的 `INSTALL.zh-CN.md`。
+从 [v0.6.0 GitHub Release](https://github.com/SamuelSupe/cloudinquire/releases/tag/v0.6.0) 下载对应架构的压缩包和 `SHA256SUMS`。同一发布页也提供独立的 `INSTALL.zh-CN.md`。
 
 Windows PowerShell：
 
 ```powershell
-Get-FileHash .\mcpcloud_v0.5.0_windows_amd64.zip -Algorithm SHA256
+Get-FileHash .\cloudinquire_v0.6.0_windows_amd64.zip -Algorithm SHA256
 # 将 Hash 与 SHA256SUMS 中同名文件逐字比较，匹配后再解压。
-Expand-Archive .\mcpcloud_v0.5.0_windows_amd64.zip -DestinationPath .
-Set-Location .\mcpcloud_v0.5.0_windows_amd64
-.\mcpcloud.exe version --json
+Expand-Archive .\cloudinquire_v0.6.0_windows_amd64.zip -DestinationPath .
+Set-Location .\cloudinquire_v0.6.0_windows_amd64
+.\cloudinquire.exe version --json
 ```
 
 Linux（将 amd64 替换为实际下载的架构）：
 
 ```sh
-grep '  mcpcloud_v0.5.0_linux_amd64.tar.gz$' SHA256SUMS | sha256sum -c -
-tar -xzf mcpcloud_v0.5.0_linux_amd64.tar.gz
-cd mcpcloud_v0.5.0_linux_amd64
-./mcpcloud version --json
+grep '  cloudinquire_v0.6.0_linux_amd64.tar.gz$' SHA256SUMS | sha256sum -c -
+tar -xzf cloudinquire_v0.6.0_linux_amd64.tar.gz
+cd cloudinquire_v0.6.0_linux_amd64
+./cloudinquire version --json
 ```
 
 校验不匹配时重新下载。升级前保留旧程序包与配置，回退时恢复原程序和配置；本程序没有需要迁移的业务数据库。 升级后重新开始未完成的查询；旧游标不能跨进程复用，GCP 费用还会拒绝未绑定查询上下文的旧格式游标。
+
+<a id="upgrade-from-mcpcloud"></a>
+
+### 从 MCPCloud 升级
+
+1. 将脚本、服务和 MCP 客户端中的程序路径改为 `cloudinquire`（Windows 为 `cloudinquire.exe`）。
+2. 用 `--config` 继续指定原 YAML，或将原默认路径 `~/.config/mcpcloud/config.yaml` 下的配置复制到 `~/.config/cloudinquire/config.yaml`。配置字段、云凭证引用、查询语法与响应格式沿用原有契约。
+3. 为 MCP 客户端重新生成启动配置，或在已有条目中更新程序路径与 `--config` 参数。新建条目的默认名称为 `cloudinquire`。如果要保留客户端已有的条目名，可以手动更新该条目，或者生成带 `--name mcpcloud` 的配置作为参考。确认新条目可用后，可在客户端移除重复的旧条目。
+4. 如果通过 HTTP 使用旧版隐式令牌变量 `MCPCLOUD_AUTH_TOKEN`，将服务和客户端都切换到 `CLOUDINQUIRE_AUTH_TOKEN`，或在 YAML 中显式设置 `server.auth_token_env: MCPCLOUD_AUTH_TOKEN` 继续沿用旧变量。已有显式设置可直接保留。
 
 ## 3. 先验证程序可启动
 
@@ -46,23 +55,23 @@ cd mcpcloud_v0.5.0_linux_amd64
 
 ```powershell
 # Windows
-.\mcpcloud.exe validate-config --config .\examples\config.empty.yaml
+.\cloudinquire.exe validate-config --config .\examples\config.empty.yaml
 ```
 
 ```sh
 # Linux
-./mcpcloud validate-config --config ./examples/config.empty.yaml
+./cloudinquire validate-config --config ./examples/config.empty.yaml
 ```
 
 成功后会显示 `configuration valid: 0 enabled profile(s)`。空配置没有可查询的云资源；启动成功不代表云身份和权限有效。
 
 ## 4. 配置云账号和只读权限
 
-发布包提供 `init` 两步向导与 `doctor` 诊断，详见 [初始化指南](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/setup.zh-CN.md)。解压后可直接运行：
+发布包提供 `init` 两步向导与 `doctor` 诊断，详见 [初始化指南](https://github.com/SamuelSupe/cloudinquire/blob/v0.6.0/docs/setup.zh-CN.md)。解压后可直接运行：
 
 ```sh
-./mcpcloud init --config ./config.yaml
-./mcpcloud doctor --config ./config.yaml --json
+./cloudinquire init --config ./config.yaml
+./cloudinquire doctor --config ./config.yaml --json
 ```
 
 
@@ -78,7 +87,7 @@ cd mcpcloud_v0.5.0_linux_amd64
 | 华为云 | `HUAWEICLOUD_SDK_AK`、`HUAWEICLOUD_SDK_SK`；临时 OBS 身份设置 `HUAWEICLOUD_SDK_SECURITY_TOKEN` | 明确 Project ID / Region；RMS、CES、产品详情和 BSS 费用按需授予读取权限，并配置账单站点。 |
 | 火山引擎 | `VOLCENGINE_ACCESS_KEY_ID`、`VOLCENGINE_SECRET_ACCESS_KEY`，临时身份另用会话令牌 | 配置账号和地域范围，授予资源中心、监控、费用及所选固定详情的读取权限。 |
 
-权限接口参考：[权限清单](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/permissions.md)。该清单包含基础接口说明；准确操作目录以运行版本的 `cloud_schema` 为准。云凭证保存在外部环境、凭证文件或云原生身份系统中，不放入程序包、客户端对话或 Git。
+权限接口参考：[权限清单](https://github.com/SamuelSupe/cloudinquire/blob/v0.6.0/docs/permissions.md)。该清单包含基础接口说明；准确操作目录以运行版本的 `cloud_schema` 为准。云凭证保存在外部环境、凭证文件或云原生身份系统中，不放入程序包、客户端对话或 Git。
 
 腾讯云使用已验证的八类资源直查时，在 profile 的 `options` 中设置：
 
@@ -94,34 +103,34 @@ options:
 配置完成后，先校验，再用原运行身份做有界探测（会调用云读取接口）：
 
 ```sh
-./mcpcloud validate-config --config ./config.yaml
-./mcpcloud probe-profile --config ./config.yaml --profile YOUR_PROFILE --timeout 30s
+./cloudinquire validate-config --config ./config.yaml
+./cloudinquire probe-profile --config ./config.yaml --profile YOUR_PROFILE --timeout 30s
 ```
 
-Windows 将 `./mcpcloud` 换为 `.\mcpcloud.exe`。`validate-config` 通过只表示配置可加载；`probe-profile` 验证有限的库存读取，不代表所有详情、监控和费用接口都已授权。
+Windows 将 `./cloudinquire` 换为 `.\cloudinquire.exe`。`validate-config` 通过只表示配置可加载；`probe-profile` 验证有限的库存读取，不代表所有详情、监控和费用接口都已授权。
 
-可执行本机命令的 Agent 可以用 `configure` 非交互配置账号。先预览、按具体授权保存，再诊断和重连；见 [Agent 操作说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/agent-setup.md)。这不会新增 MCP 配置工具；取得客户端接入授权后，可再执行 `client-config --client codex --install`。
+可执行本机命令的 Agent 可以用 `configure` 非交互配置账号。先预览、按具体授权保存，再诊断和重连；见 [Agent 操作说明](https://github.com/SamuelSupe/cloudinquire/blob/v0.6.0/docs/agent-setup.md)。这不会新增 MCP 配置工具；取得客户端接入授权后，可再执行 `client-config --client codex --install`。
 
 ## 5. 在终端直接查询
 
-`help` 是随程序提供的英文帮助，离线也可查看。将示例中的 profile、地域和原生操作参数替换为实际值。Windows PowerShell 将 `./mcpcloud` 换成 `.\mcpcloud.exe`，也可以用 `--file PATH` 传入 DSL 以简化引号处理。
+`help` 是随程序提供的英文帮助，离线也可查看。将示例中的 profile、地域和原生操作参数替换为实际值。Windows PowerShell 将 `./cloudinquire` 换成 `.\cloudinquire.exe`，也可以用 `--file PATH` 传入 DSL 以简化引号处理。
 
 显式指定 `--config` 时，路径不能为空且文件必须存在；`validate-config`、`serve`、`probe-profile`、`doctor` 等命令会拒绝多余的位置参数，避免静默回退默认配置。DSL 和原生参数文件可使用带或不带 BOM 的 UTF-8，标准输入也支持这一格式。等待输入时可用 Ctrl+C 退出。
 
 ```sh
-./mcpcloud help
-./mcpcloud help dsl
-./mcpcloud profiles --config ./config.yaml
-./mcpcloud schema --config ./config.yaml --provider aws
-./mcpcloud explain --config ./config.yaml 'resources | scope profile in ("aws-prod", "gcp-prod") | limit 20'
-./mcpcloud query --config ./config.yaml --timeout 60s 'resources | scope profile in ("aws-prod", "gcp-prod") | fields provider, profile, id | limit 20'
-./mcpcloud query --config ./config.yaml --file ./inventory.dsl
-./mcpcloud query --config ./config.yaml --file - < ./inventory.dsl
+./cloudinquire help
+./cloudinquire help dsl
+./cloudinquire profiles --config ./config.yaml
+./cloudinquire schema --config ./config.yaml --provider aws
+./cloudinquire explain --config ./config.yaml 'resources | scope profile in ("aws-prod", "gcp-prod") | limit 20'
+./cloudinquire query --config ./config.yaml --timeout 60s 'resources | scope profile in ("aws-prod", "gcp-prod") | fields provider, profile, id | limit 20'
+./cloudinquire query --config ./config.yaml --file ./inventory.dsl
+./cloudinquire query --config ./config.yaml --file - < ./inventory.dsl
 ```
 
 ### CLI 机器接口
 
-v0.5.0 的 `query` 和 `native-read` 在 stdout 输出一个 JSON 对象，审计和诊断写入 stderr。响应包括 `schema_version: 1`、`command`、`request_id`、`status` 和 `scope`。帮助命令输出英文文本。
+v0.6.0 的 `query` 和 `native-read` 在 stdout 输出一个 JSON 对象，审计和诊断写入 stderr。响应包括 `schema_version: 1`、`command`、`request_id`、`status` 和 `scope`。帮助命令输出英文文本。
 
 - `scope` 记录已知的 profile、provider、账号选择器、地域及原生操作。解析失败或尚未确定范围时，它可以是空对象。
 - `status: "ok"` 退出 `0`，`partial` 和 `failed` 退出 `1`。非成功响应带 `error.code`、`error.message`、`error.retryable`。配置、参数和原生读取错误也遵循此约定。
@@ -129,17 +138,17 @@ v0.5.0 的 `query` 和 `native-read` 在 stdout 输出一个 JSON 对象，审�
 - 原生读取沿用其审计请求 ID。成功时保留 `rows`、`scanned`、`requests` 和已有的 `next_cursor`。在发起云调用前失败时，响应也会分配请求 ID。
 - AWS Resource Explorer 达到上游查询上限时返回 `upstream_result_limit`。DSL 在 `coverage.incomplete` 与 `stats.truncated` 标记不完整，原生读取在 `incomplete` 标记并保留可用行和续页游标。
 
-v0.5.0 提供七云 `network_rules`。用 `mcpcloud schema --source network_rules --kind network_rule` 查询字段和权限，使用 `mcpcloud help dsl` 查看英文示例。安全组读取失败时，可从 `errors[].resource_id` 定位受影响的组并按需复核。
+CloudInquire 提供七云 `network_rules`。用 `cloudinquire schema --source network_rules --kind network_rule` 查询字段和权限，使用 `cloudinquire help dsl` 查看英文示例。安全组读取失败时，可从 `errors[].resource_id` 定位受影响的组并按需复核。
 
-七云均支持 `storage_access`。用 `mcpcloud schema --source storage_access` 查看各云的字段、权限和原生复核操作。脚本应结合 `attributes.evidence` 判断证据是否齐备，并检查 `coverage` 和 `errors`。缺失字段表示未知或不适用。 [存储权限查询示例](dsl.md#storage-access)
+七云均支持 `storage_access`。用 `cloudinquire schema --source storage_access` 查看各云的字段、权限和原生复核操作。脚本应结合 `attributes.evidence` 判断证据是否齐备，并检查 `coverage` 和 `errors`。缺失字段表示未知或不适用。 [存储权限查询示例](dsl.md#storage-access)
 
-`database_posture` 支持 AWS RDS、GCP Cloud SQL、Azure PostgreSQL Flexible Server 和华为云 RDS。用 `mcpcloud schema --source database_posture` 查看字段和权限。筛选公开端点或允许明文连接的实例时，先检查 `attributes.evidence`，确认对应设置已采集。 [数据库查询示例](dsl.md#managed-database-posture)
+`database_posture` 支持 AWS RDS、GCP Cloud SQL、Azure PostgreSQL Flexible Server 和华为云 RDS。用 `cloudinquire schema --source database_posture` 查看字段和权限。筛选公开端点或允许明文连接的实例时，先检查 `attributes.evidence`，确认对应设置已采集。 [数据库查询示例](dsl.md#managed-database-posture)
 
 在 `database_posture` 中加入 `include backups` 可读取 AWS Backup 恢复点、Cloud SQL 标准备份、Azure PostgreSQL Flexible Server 和华为云 RDS 最近一次成功备份的完成时间。Cloud SQL 增强备份另行输出计划报告的最近一致性时间。新增权限见 `backup_query_permissions`。 [备份取证示例](dsl.md#completed-database-backups)
 
-用 `mcpcloud schema --source audit_posture` 查看七云审计读取的作用域、权限与取证字段。`mcpcloud help dsl` 提供可直接改用自身 profile 的英文查询示例。需要判断日志投递或上级继承时，检查每条记录的 `attributes.evidence`。 [审计查询示例](dsl.md#audit-posture)
+用 `cloudinquire schema --source audit_posture` 查看七云审计读取的作用域、权限与取证字段。`cloudinquire help dsl` 提供可直接改用自身 profile 的英文查询示例。需要判断日志投递或上级继承时，检查每条记录的 `attributes.evidence`。 [审计查询示例](dsl.md#audit-posture)
 
-在 `resources` 中加入 `include posture` 可读取已支持的集群控制面配置、虚机网络关联、七云支持的磁盘和快照配置与关联。使用 `mcpcloud schema --source resources --kind cluster` 查看字段、权限和原生操作。 [资源取证示例](dsl.md#resource-posture) 使用 `mcpcloud schema --source resources --kind cluster` 查看端点来源规则、Secrets 密钥归属及其所需权限。
+在 `resources` 中加入 `include posture` 可读取已支持的集群控制面配置、虚机网络关联、七云支持的磁盘和快照配置与关联。使用 `cloudinquire schema --source resources --kind cluster` 查看字段、权限和原生操作。 [资源取证示例](dsl.md#resource-posture) 使用 `cloudinquire schema --source resources --kind cluster` 查看端点来源规则、Secrets 密钥归属及其所需权限。
 
 例如，指定了不存在的配置文件时：
 
@@ -159,7 +168,7 @@ v0.5.0 提供七云 `network_rules`。用 `mcpcloud schema --source network_rule
 上游分页游标循环时，查询返回 `invalid_provider_response` 并退出 `1`。触发循环的目标计入 `coverage.failed`，之前成功读取的行仍保留在结果中。
 
 ```sh
-if ./mcpcloud query --config ./config.yaml --file ./inventory.dsl > result.json; then
+if ./cloudinquire query --config ./config.yaml --file ./inventory.dsl > result.json; then
   jq -e '.stats.truncated == false' result.json >/dev/null || exit 1
   jq -r '.rows[]? | [.provider, .id] | @tsv' result.json
 else
@@ -172,29 +181,29 @@ fi
 原生操作以 `schema` 的 `operations` 为准，参数使用 JSON 对象。下面用腾讯云 CVM 的分页列表演示续页。只有上页返回 `next_cursor` 时才执行下一次，续页保持相同的 profile、操作、区域、参数和页大小。
 
 ```sh
-./mcpcloud native-read --config ./config.yaml --profile tencent-prod --operation tencent.cvm.list_instances --region ap-singapore --page-size 50 > page.json
+./cloudinquire native-read --config ./config.yaml --profile tencent-prod --operation tencent.cvm.list_instances --region ap-singapore --page-size 50 > page.json
 cursor=$(jq -r '.next_cursor // empty' page.json)
 if [ -n "$cursor" ]; then
-  ./mcpcloud native-read --config ./config.yaml --profile tencent-prod --operation tencent.cvm.list_instances --region ap-singapore --page-size 50 --cursor "$cursor"
+  ./cloudinquire native-read --config ./config.yaml --profile tencent-prod --operation tencent.cvm.list_instances --region ap-singapore --page-size 50 --cursor "$cursor"
 fi
 ```
 
-运行 `mcpcloud help native-read` 查看参数文件和详情操作示例，运行 `mcpcloud help errors` 查看部分失败和截断的处理方式。
+运行 `cloudinquire help native-read` 查看参数文件和详情操作示例，运行 `cloudinquire help errors` 查看部分失败和截断的处理方式。
 
 ## 6. 接入 MCP 客户端
 
 ### 本机使用：stdio
 
-可用 `./mcpcloud client-config --config ./config.yaml --output ./mcpcloud-client.json` 生成下述格式。它会填写当前可执行文件和配置文件的绝对路径，不写入凭证值，也不覆盖已有客户端文件。
+可用 `./cloudinquire client-config --config ./config.yaml --output ./cloudinquire-client.json` 生成下述格式。它会填写当前可执行文件和配置文件的绝对路径，不写入凭证值，也不覆盖已有客户端文件。
 
 
-客户端启动 MCPCloud，并通过标准输入输出连接。先用空配置确认连接，再切换为自己的 `config.yaml`。通用客户端配置示例：
+客户端启动 CloudInquire，并通过标准输入输出连接。先用空配置确认连接，再切换为自己的 `config.yaml`。通用客户端配置示例：
 
 ```json
 {
   "mcpServers": {
-    "mcpcloud": {
-      "command": "/absolute/path/mcpcloud",
+    "cloudinquire": {
+      "command": "/absolute/path/cloudinquire",
       "args": ["serve", "--transport", "stdio", "--config", "/absolute/path/config.yaml"]
     }
   }
@@ -206,22 +215,22 @@ Windows 的 `command` 使用完整 exe 路径，JSON 中的反斜杠要写成 `\
 可直接生成 Codex 原生配置并自动合并已有设置：
 
 ```sh
-./mcpcloud client-config --client codex --config ./config.yaml
-./mcpcloud client-config --client codex --config ./config.yaml --install
+./cloudinquire client-config --client codex --config ./config.yaml
+./cloudinquire client-config --client codex --config ./config.yaml --install
 ```
 
-安装目标默认是 `$CODEX_HOME/config.toml` 或 `~/.codex/config.toml`，可用 `--codex-config PATH` 指定其他文件。同名冲突会报错，已有设置、注释和其他 MCP 服务器保留。安装不依赖 Codex CLI，也不会自动重启当前会话；需在 Codex 中重新连接后验证。凭证只通过 `env_vars` 引用，补充变量使用 `--env-var NAME`。完整状态、冲突处理和项目配置限制见 [初始化说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/setup.zh-CN.md#codex-原生配置与自动接入)。
+安装目标默认是 `$CODEX_HOME/config.toml` 或 `~/.codex/config.toml`，可用 `--codex-config PATH` 指定其他文件。同名冲突会报错，已有设置、注释和其他 MCP 服务器保留。安装不依赖 Codex CLI，也不会自动重启当前会话；需在 Codex 中重新连接后验证。凭证只通过 `env_vars` 引用，补充变量使用 `--env-var NAME`。完整状态、冲突处理和项目配置限制见 [初始化说明](https://github.com/SamuelSupe/cloudinquire/blob/v0.6.0/docs/setup.zh-CN.md#codex-原生配置与自动接入)。
 
 手工接入也可使用 Codex CLI（已有同名项时先核对；环境变量转发另按 Codex 设置配置）：
 
 ```sh
-codex mcp add mcpcloud -- /absolute/path/mcpcloud serve --transport stdio --config /absolute/path/config.yaml
+codex mcp add cloudinquire -- /absolute/path/cloudinquire serve --transport stdio --config /absolute/path/config.yaml
 ```
 
 Windows PowerShell：
 
 ```powershell
-codex mcp add mcpcloud -- 'C:\Tools\mcpcloud\mcpcloud.exe' serve --transport stdio --config 'C:\Tools\mcpcloud\config.yaml'
+codex mcp add cloudinquire -- 'C:\Tools\cloudinquire\cloudinquire.exe' serve --transport stdio --config 'C:\Tools\cloudinquire\config.yaml'
 ```
 
 配置云凭证环境后重新启动客户端，使其继承环境。stdio 启动后等待输入是正常行为，不是卡死；程序日志输出到 stderr，不向 stdout 打印额外启动文本。
@@ -236,14 +245,14 @@ $bytes = New-Object byte[] 32
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
 $rng.GetBytes($bytes)
 $rng.Dispose()
-$env:MCPCLOUD_AUTH_TOKEN = [Convert]::ToBase64String($bytes)
-.\mcpcloud.exe serve --transport http --config .\config.yaml
+$env:CLOUDINQUIRE_AUTH_TOKEN = [Convert]::ToBase64String($bytes)
+.\cloudinquire.exe serve --transport http --config .\config.yaml
 ```
 
 ```sh
 # Linux；需要 openssl 命令，或由现有密钥管理系统注入。
-export MCPCLOUD_AUTH_TOKEN="$(openssl rand -hex 32)"
-./mcpcloud serve --transport http --config ./config.yaml
+export CLOUDINQUIRE_AUTH_TOKEN="$(openssl rand -hex 32)"
+./cloudinquire serve --transport http --config ./config.yaml
 ```
 
 默认地址为 `http://127.0.0.1:8080/mcp`。客户端发送 `Authorization: Bearer <访问Token>`。云凭证与这个访问 Token 是两类不同的凭证。Token 应通过受控渠道分发；持有同一 Token 的人访问同一个实例配置范围，当前没有内置的每人账号和用户级云权限隔离。
@@ -259,7 +268,7 @@ export MCPCLOUD_AUTH_TOKEN="$(openssl rand -hex 32)"
 远程 Codex CLI 接入可使用：
 
 ```sh
-codex mcp add mcpcloud --url https://YOUR_INTERNAL_HOST/mcp --bearer-token-env-var MCPCLOUD_AUTH_TOKEN
+codex mcp add cloudinquire --url https://YOUR_INTERNAL_HOST/mcp --bearer-token-env-var CLOUDINQUIRE_AUTH_TOKEN
 ```
 
 本次发布不自动安装共享服务、不切换现有服务，也不提供 Docker 镜像。
@@ -295,7 +304,7 @@ metrics | scope provider in ("tencent"), profile in ("YOUR_PROFILE"), region in 
 
 脚本处理账单或大整数时，使用能保留十进制小数和整数精度的 JSON 解码器。Python 可使用 `json.loads(output, parse_float=decimal.Decimal)`。
 
-分页要继续使用返回的游标，直到没有继续页；`status=partial/failed` 或截断结果不能当作完整结果。更完整语法见 [DSL 说明](https://github.com/SamuelSupe/mcpcloud/blob/v0.5.0/docs/dsl.md)。
+分页要继续使用返回的游标，直到没有继续页；`status=partial/failed` 或截断结果不能当作完整结果。更完整语法见 [DSL 说明](https://github.com/SamuelSupe/cloudinquire/blob/v0.6.0/docs/dsl.md)。
 
 ## 8. 常见问题与已知限制
 

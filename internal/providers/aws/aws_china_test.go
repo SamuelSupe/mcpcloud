@@ -3,9 +3,9 @@ package aws
 import (
 	"context"
 	"encoding/json"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"net/http"
 	"net/http/httptest"
 	"strings"

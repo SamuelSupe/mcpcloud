@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode"
 
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 func Parse(input string, now time.Time) (Query, error) {

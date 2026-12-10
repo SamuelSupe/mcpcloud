@@ -16,7 +16,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 var (
@@ -78,7 +78,7 @@ type Scopes struct {
 
 func Default() Config {
 	return Config{
-		Server: ServerConfig{Listen: "127.0.0.1:8080", AuthTokenEnv: "MCPCLOUD_AUTH_TOKEN"},
+		Server: ServerConfig{Listen: "127.0.0.1:8080", AuthTokenEnv: "CLOUDINQUIRE_AUTH_TOKEN"},
 		Limits: Limits{
 			MaxTargets: 128, MaxProviderRequests: 500, MaxScannedItems: 50_000,
 			MaxPageSize: 500, DefaultTimeout: 30 * time.Second, MaxTimeout: 120 * time.Second,
@@ -93,7 +93,7 @@ func DefaultPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".config", "mcpcloud", "config.yaml"), nil
+	return filepath.Join(home, ".config", "cloudinquire", "config.yaml"), nil
 }
 
 func Load(path string) (Config, error) {

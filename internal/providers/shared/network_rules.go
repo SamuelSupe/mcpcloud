@@ -3,7 +3,7 @@ package shared
 import (
 	"encoding/base64"
 	"encoding/json"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"net/netip"
 	"strconv"
 	"strings"

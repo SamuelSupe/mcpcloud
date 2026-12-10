@@ -16,12 +16,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"mcpcloud/internal/cloudops"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/engine"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/probe"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/cloudops"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/engine"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/probe"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 type mcpTestAdapter struct {
@@ -125,7 +125,7 @@ func newMCPTestServer(t *testing.T) (*Server, *mcpTestAdapter, *mcpTestAdapter) 
 func connectMCP(t *testing.T, server *Server) (*mcp.ClientSession, context.Context) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	client := mcp.NewClient(&mcp.Implementation{Name: "mcpcloud-test-client", Version: "test"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "cloudinquire-test-client", Version: "test"}, nil)
 	clientTransport, serverTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.mcp.Connect(ctx, serverTransport, nil)
 	if err != nil {

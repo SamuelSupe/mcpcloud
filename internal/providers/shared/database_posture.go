@@ -1,8 +1,8 @@
 package shared
 
 import (
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 func DatabasePostureAllowed(profile config.Profile, service string) bool {

@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 var ErrConfigurationChanged = errors.New("configuration changed; create a new preview")

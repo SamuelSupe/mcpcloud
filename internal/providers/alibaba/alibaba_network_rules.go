@@ -8,8 +8,8 @@ import (
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/responses"
 	aliecs "github.com/aliyun/alibaba-cloud-sdk-go/services/ecs"
 	alists "github.com/aliyun/alibaba-cloud-sdk-go/services/sts"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strconv"
 	"strings"
 )

@@ -3,8 +3,8 @@ package aws
 import (
 	"context"
 	"fmt"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"sync"

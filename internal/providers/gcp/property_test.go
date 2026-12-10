@@ -1,7 +1,7 @@
 package gcp
 
 import (
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strings"
 	"testing"
 )

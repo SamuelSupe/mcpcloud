@@ -1,4 +1,4 @@
-module mcpcloud
+module github.com/SamuelSupe/cloudinquire
 
 go 1.26
 

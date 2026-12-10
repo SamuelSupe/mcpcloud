@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"mcpcloud/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
 )
 
 func TestHTTPBearerHostOriginGate(t *testing.T) {
@@ -36,14 +36,14 @@ func TestHTTPBearerHostOriginGate(t *testing.T) {
 			name:          "missing bearer is unauthorized before host checks",
 			host:          "evil.example:8080",
 			wantStatus:    http.StatusUnauthorized,
-			wantChallenge: `Bearer realm="mcpcloud"`,
+			wantChallenge: `Bearer realm="cloudinquire"`,
 		},
 		{
 			name:          "wrong bearer is unauthorized",
 			authorization: "Bearer wrong-token",
 			host:          "127.0.0.1:8080",
 			wantStatus:    http.StatusUnauthorized,
-			wantChallenge: `Bearer realm="mcpcloud"`,
+			wantChallenge: `Bearer realm="cloudinquire"`,
 		},
 		{
 			name:          "valid bearer with disallowed host is forbidden",

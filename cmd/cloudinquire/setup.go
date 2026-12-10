@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/engine"
-	"mcpcloud/internal/probe"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers"
-	"mcpcloud/internal/setup"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/engine"
+	"github.com/SamuelSupe/cloudinquire/internal/probe"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers"
+	"github.com/SamuelSupe/cloudinquire/internal/setup"
 )
 
 func setupPath(path string) (string, error) {
@@ -48,7 +48,7 @@ func initConfig(args []string, input io.Reader, output io.Writer) error {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("usage: mcpcloud init [--config PATH] [--offline] [--timeout 30s]")
+		return fmt.Errorf("usage: cloudinquire init [--config PATH] [--offline] [--timeout 30s]")
 	}
 	if err := validateConfigFlag(flags, *path); err != nil {
 		return err
@@ -102,7 +102,7 @@ func initConfig(args []string, input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	snippet, err := setup.ClientConfig(binary, absolute, "mcpcloud")
+	snippet, err := setup.ClientConfig(binary, absolute, "cloudinquire")
 	if err != nil {
 		return err
 	}

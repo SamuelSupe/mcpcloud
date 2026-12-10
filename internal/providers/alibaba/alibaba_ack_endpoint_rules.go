@@ -1,7 +1,7 @@
 package alibaba
 
 import (
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"slices"
 	"strconv"
 	"strings"

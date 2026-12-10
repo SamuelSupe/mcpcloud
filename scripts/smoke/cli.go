@@ -16,7 +16,7 @@ import (
 )
 
 func cliSmoke(root string) error {
-	dir, err := os.MkdirTemp("", "mcpcloud-cli-smoke-*")
+	dir, err := os.MkdirTemp("", "cloudinquire-cli-smoke-*")
 	if err != nil {
 		return err
 	}
@@ -281,7 +281,7 @@ func cliSmoke(root string) error {
 	}
 	var sources []string
 	for _, line := range strings.Split(string(dslHelp), "\n") {
-		dsl, ok := strings.CutPrefix(line, "  mcpcloud query --config config.yaml '")
+		dsl, ok := strings.CutPrefix(line, "  cloudinquire query --config config.yaml '")
 		if !ok {
 			continue
 		}

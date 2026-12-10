@@ -5,10 +5,10 @@ import (
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk"
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth"
 	alicred "github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth/credentials"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providerkit"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providerkit"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"net/http"
 )
 

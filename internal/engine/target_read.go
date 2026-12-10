@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"mcpcloud/internal/dsl"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/dsl"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 type targetResult struct {

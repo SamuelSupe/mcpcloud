@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"mcpcloud/internal/cloudops"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/cloudops"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 func fullSchemaValidate(raw []byte, resolved *jsonschema.Resolved) error {

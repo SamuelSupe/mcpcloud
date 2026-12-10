@@ -2,7 +2,7 @@ package providers
 
 import (
 	"encoding/json"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strings"
 	"testing"
 )

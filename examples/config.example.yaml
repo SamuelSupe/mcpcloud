@@ -1,4 +1,4 @@
-# Secret-free mcpcloud configuration example.
+# Secret-free cloudinquire configuration example.
 # Use provider-native shared profiles/workload identities outside this file.
 
 profiles:
@@ -29,7 +29,7 @@ profiles:
     options:
       asset_scope: projects/example-project
       # Project scope is required for GCP metrics; Monitoring/IAM calls are global.
-      # Existing standard Billing Export table; mcpcloud does not create it.
+      # Existing standard Billing Export table; cloudinquire does not create it.
       billing_table: billing-project.billing_export.gcp_billing_export_v1_example
       billing_project: billing-project
       billing_location: US
@@ -126,6 +126,6 @@ limits:
 # Optional HTTP settings. Stdio is the safest default for local MCP clients.
 server:
   listen: 127.0.0.1:8080
-  auth_token_env: MCPCLOUD_AUTH_TOKEN
+  auth_token_env: CLOUDINQUIRE_AUTH_TOKEN
   allowed_origins:
     - http://127.0.0.1:8080

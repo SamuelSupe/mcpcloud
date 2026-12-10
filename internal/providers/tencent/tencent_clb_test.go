@@ -3,7 +3,7 @@ package tencent
 import (
 	"context"
 	"encoding/json"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"strings"
 	"testing"
 )

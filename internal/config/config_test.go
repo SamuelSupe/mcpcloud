@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 func validProfile() Profile {

@@ -3,7 +3,7 @@ package provider
 import (
 	"strings"
 
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 const AzureAncestorActivitySettings = "azure.monitor.get_ancestor_activity_log_settings"

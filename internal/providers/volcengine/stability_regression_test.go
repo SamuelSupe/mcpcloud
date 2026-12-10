@@ -8,9 +8,9 @@ import (
 	volctos "github.com/volcengine/ve-tos-golang-sdk/v2/tos"
 	volctosenum "github.com/volcengine/ve-tos-golang-sdk/v2/tos/enum"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func TestVolcengineSessionNeverMutatedByConcurrentOpenGroupRules(t *testing.T) {

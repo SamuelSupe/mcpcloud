@@ -2,7 +2,7 @@ package shared
 
 import (
 	"encoding/json"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"strings"
 	"testing"
 )

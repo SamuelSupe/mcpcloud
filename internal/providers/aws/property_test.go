@@ -3,8 +3,8 @@ package aws
 import (
 	"encoding/json"
 	"math/rand/v2"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"net/netip"
 	"testing"
 )

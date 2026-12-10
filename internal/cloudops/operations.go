@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/dsl"
-	"mcpcloud/internal/engine"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/dsl"
+	"github.com/SamuelSupe/cloudinquire/internal/engine"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 const MaxDSLBytes = 64 << 10

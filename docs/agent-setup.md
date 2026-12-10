@@ -1,10 +1,10 @@
 # Agent 配置操作说明
 
-适用于能够执行 MCPCloud 本机命令的 Agent。v0.2.0 起提供非交互 `configure` 和 Codex 原生配置生成/自动注册。此流程不新增 MCP 工具，也不要求 Agent 通过终端模拟人工回答 `init`。
+适用于能够执行 CloudInquire 本机命令的 Agent。v0.2.0 起提供非交互 `configure` 和 Codex 原生配置生成/自动注册。此流程不新增 MCP 工具，也不要求 Agent 通过终端模拟人工回答 `init`。
 
-从 v0.3.0 起，能够执行本机命令的 Agent 可直接运行 `mcpcloud help` 学习独立查询流程。内置帮助为英文，`mcpcloud help dsl` 提供查询示例，`mcpcloud help errors` 说明脚本如何处理 JSON、部分失败和退出码。
+能够执行本机命令的 Agent 可直接运行 `cloudinquire help` 学习独立查询流程。内置帮助为英文，`cloudinquire help dsl` 提供查询示例，`cloudinquire help errors` 说明脚本如何处理 JSON、部分失败和退出码。
 
-v0.4.0 支持用统一 DSL 读取网络、存储、数据库和审计配置。先查看 `mcpcloud schema --source storage_access` 等对应来源的字段和权限。执行后先读取 `status`、`coverage`、`errors` 和 `stats.truncated`，再使用字段证据判定。
+v0.4.0 支持用统一 DSL 读取网络、存储、数据库和审计配置。先查看 `cloudinquire schema --source storage_access` 等对应来源的字段和权限。执行后先读取 `status`、`coverage`、`errors` 和 `stats.truncated`，再使用字段证据判定。
 
 ## 输入与权限边界
 
@@ -53,7 +53,7 @@ v0.4.0 支持用统一 DSL 读取网络、存储、数据库和审计配置。�
 ```
 
 ```sh
-./mcpcloud configure --discover --input identity.json --timeout 30s
+./cloudinquire configure --discover --input identity.json --timeout 30s
 ```
 
 结果中 `discovery.scopes` 是凭证可见的候选 ID，`region_hint` 是可用时的区域提示；不是已经保存或授权的范围。GCP/Azure 的列表只取一页，`incomplete: true` 时允许用户手动补充未列出的 ID，不得自动扩大范围。华为项目需手填，会返回 `manual_scope_required`。成功但没有候选时也返回该状态；发现失败返回 `discovery_failed`，可检查身份或改为手填。
@@ -65,7 +65,7 @@ v0.4.0 支持用统一 DSL 读取网络、存储、数据库和审计配置。�
 将已确定的完整请求保存为 `request.json`：
 
 ```sh
-./mcpcloud configure --input request.json --config ./config.yaml
+./cloudinquire configure --input request.json --config ./config.yaml
 ```
 
 标准输出为一个 JSON 报告。成功时包含：
@@ -84,7 +84,7 @@ v0.4.0 支持用统一 DSL 读取网络、存储、数据库和审计配置。�
 取得本次保存授权后，将预览返回的 `plan.id` 原样作为参数传入：
 
 ```sh
-./mcpcloud configure --input request.json --config ./config.yaml \
+./cloudinquire configure --input request.json --config ./config.yaml \
   --apply --plan-id PLAN_ID_FROM_PREVIEW
 ```
 
@@ -111,7 +111,7 @@ v0.4.0 支持用统一 DSL 读取网络、存储、数据库和审计配置。�
 独立诊断命令：
 
 ```sh
-./mcpcloud doctor --config ./config.yaml --profile aws-prod --json
+./cloudinquire doctor --config ./config.yaml --profile aws-prod --json
 ```
 
 除了 `--help`，`configure` 的业务结果和参数/输入错误均以单个 JSON 对象写到 stdout，错误还会返回非零退出码并在 stderr 输出简短消息。保存后的 doctor 为 `degraded` 或 `not_ready` 时同样非零，因此脚本必须读取 JSON 的 `saved`，不能只看退出码。
@@ -121,16 +121,16 @@ v0.4.0 支持用统一 DSL 读取网络、存储、数据库和审计配置。�
 Codex 使用原生 TOML。先生成注册预览，核对二进制路径、云配置路径、服务器名和转发变量名：
 
 ```sh
-./mcpcloud client-config --client codex --config ./config.yaml
+./cloudinquire client-config --client codex --config ./config.yaml
 ```
 
 用户已授权接入 Codex 时，直接沿用该授权，自动合并：
 
 ```sh
-./mcpcloud client-config --client codex --config ./config.yaml --install
+./cloudinquire client-config --client codex --config ./config.yaml --install
 ```
 
-目标默认是 `$CODEX_HOME/config.toml`，未设置时为 `~/.codex/config.toml`。项目或 Codex profile 的配置文件通过 `--codex-config PATH` 明确指定；不要自行修改项目信任来让项目配置生效。需要多个 MCPCloud 实例时用不同的 `--name`。其他 SDK 环境引用可重复指定 `--env-var NAME`；不要传 `NAME=value` 或把当前进程的凭证复制进 TOML。
+目标默认是 `$CODEX_HOME/config.toml`，未设置时为 `~/.codex/config.toml`。项目或 Codex profile 的配置文件通过 `--codex-config PATH` 明确指定；不要自行修改项目信任来让项目配置生效。需要多个 CloudInquire 实例时用不同的 `--name`。其他 SDK 环境引用可重复指定 `--env-var NAME`；不要传 `NAME=value` 或把当前进程的凭证复制进 TOML。
 
 安装复用已有路径/配置校验和原子保存机制，保留其他 MCP、全局设置及注释；同名匹配返回 `unchanged`，冲突则保留原文件并失败，不要通过删除原项来绕过冲突。缺少新增 profile 所需的环境引用时也可能冲突，应核对该项后决定人工更新或另取名称。无效 TOML、锁、符号链接或不能追加的内联父表同样不覆盖。若用户尚未授权修改客户端设置，展示具体目标和片段后取得授权；无需重复询问已有明确授权。
 
@@ -139,7 +139,7 @@ Codex 使用原生 TOML。先生成注册预览，核对二进制路径、云配
 其他支持 `mcpServers` JSON 的客户端继续使用原命令：
 
 ```sh
-./mcpcloud client-config --config ./config.yaml --output ./mcpcloud-client.json
+./cloudinquire client-config --config ./config.yaml --output ./cloudinquire-client.json
 ```
 
 生成器填写绝对路径，不复制凭证、不覆盖已有输出文件；只有用户授权修改对应客户端设置时才合并。`--output` 与 Codex `--install` 互斥。无法操作客户端的 Agent 应给出文件位置和具体操作，不得宣称已接入。

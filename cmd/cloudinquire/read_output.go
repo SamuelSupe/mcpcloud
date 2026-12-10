@@ -11,11 +11,11 @@ import (
 	"os"
 	"slices"
 
-	"mcpcloud/internal/cloudops"
-	"mcpcloud/internal/dsl"
-	"mcpcloud/internal/engine"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/cloudops"
+	"github.com/SamuelSupe/cloudinquire/internal/dsl"
+	"github.com/SamuelSupe/cloudinquire/internal/engine"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 const readSchemaVersion = 1
@@ -144,10 +144,10 @@ func (call *readInvocation) describeError(err error) *readError {
 		message := requestErr.Message
 		switch requestErr.Code {
 		case "invalid_query":
-			message = "invalid DSL query. Check it with mcpcloud explain"
+			message = "invalid DSL query. Check it with cloudinquire explain"
 		case "invalid_parameters":
 			if call.phase == "execution" {
-				message = "invalid operation parameters. Check their schema with mcpcloud schema"
+				message = "invalid operation parameters. Check their schema with cloudinquire schema"
 			}
 		}
 		return &readError{Code: requestErr.Code, Message: message}
@@ -160,7 +160,7 @@ func (call *readInvocation) describeError(err error) *readError {
 		case errors.Is(err, os.ErrPermission):
 			return &readError{Code: "config_unreadable", Message: "configuration file cannot be read"}
 		default:
-			return &readError{Code: "invalid_config", Message: "configuration could not be loaded. Check it with mcpcloud validate-config"}
+			return &readError{Code: "invalid_config", Message: "configuration could not be loaded. Check it with cloudinquire validate-config"}
 		}
 	case "execution":
 		code, retryable := engine.ProviderErrorDetails(err)
@@ -180,7 +180,7 @@ func (call *readInvocation) describeError(err error) *readError {
 		if errors.As(err, &inputErr) {
 			return &readError{Code: "input_unreadable", Message: "input file could not be read"}
 		}
-		return &readError{Code: "invalid_arguments", Message: "invalid arguments or input. Run mcpcloud help " + call.command}
+		return &readError{Code: "invalid_arguments", Message: "invalid arguments or input. Run cloudinquire help " + call.command}
 	}
 }
 

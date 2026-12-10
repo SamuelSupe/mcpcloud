@@ -3,8 +3,8 @@ package shared
 import (
 	"errors"
 	"fmt"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 type NativeProductSpec struct {

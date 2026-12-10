@@ -2,8 +2,8 @@ package huawei
 
 import (
 	"context"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func (a *huaweiAdapter) queryAuditPosture(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {

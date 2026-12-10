@@ -7,8 +7,8 @@ package providers
 import (
 	"context"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 // SetupDiscovery contains candidate scopes discovered from provider identity APIs.

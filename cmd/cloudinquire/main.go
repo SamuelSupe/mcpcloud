@@ -13,13 +13,13 @@ import (
 	"syscall"
 	"time"
 
-	"mcpcloud/internal/buildinfo"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/engine"
-	"mcpcloud/internal/mcpserver"
-	"mcpcloud/internal/probe"
-	"mcpcloud/internal/provider"
-	_ "mcpcloud/internal/providers"
+	"github.com/SamuelSupe/cloudinquire/internal/buildinfo"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/engine"
+	"github.com/SamuelSupe/cloudinquire/internal/mcpserver"
+	"github.com/SamuelSupe/cloudinquire/internal/probe"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	_ "github.com/SamuelSupe/cloudinquire/internal/providers"
 )
 
 func main() {
@@ -31,7 +31,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: mcpcloud <command> [options]; run mcpcloud help")
+		return errors.New("usage: cloudinquire <command> [options]; run cloudinquire help")
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
@@ -66,13 +66,13 @@ func showVersion(args []string) error {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("usage: mcpcloud version [--json]")
+		return errors.New("usage: cloudinquire version [--json]")
 	}
 	info := buildinfo.Current()
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(info)
 	}
-	fmt.Printf("mcpcloud %s (%s/%s, %s, commit %s, built %s)\n", info.Version, info.OS, info.Arch, info.GoVersion, info.Commit, info.BuildTime)
+	fmt.Printf("cloudinquire %s (%s/%s, %s, commit %s, built %s)\n", info.Version, info.OS, info.Arch, info.GoVersion, info.Commit, info.BuildTime)
 	return nil
 }
 

@@ -11,8 +11,8 @@ import (
 	"sort"
 
 	"github.com/pelletier/go-toml/v2"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 // CodexClientConfig generates a native stdio table. Environment references are

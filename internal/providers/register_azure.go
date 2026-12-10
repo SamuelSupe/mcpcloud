@@ -2,4 +2,4 @@
 
 package providers
 
-import _ "mcpcloud/internal/providers/azure"
+import _ "github.com/SamuelSupe/cloudinquire/internal/providers/azure"

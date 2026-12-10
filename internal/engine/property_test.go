@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"mcpcloud/internal/dsl"
-	"mcpcloud/internal/numeric"
+	"github.com/SamuelSupe/cloudinquire/internal/dsl"
+	"github.com/SamuelSupe/cloudinquire/internal/numeric"
 )
 
 // Property 7: sortRows places missing/nil values strictly last (NULLS LAST) for both asc and desc,

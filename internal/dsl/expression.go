@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	"mcpcloud/internal/numeric"
+	"github.com/SamuelSupe/cloudinquire/internal/numeric"
 )
 
 type tokenKind int

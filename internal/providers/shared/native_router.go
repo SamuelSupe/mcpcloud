@@ -2,9 +2,9 @@ package shared
 
 import (
 	"context"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providerkit"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providerkit"
 )
 
 // registerProductOperations registers all catalog-backed product list operations for a cloud

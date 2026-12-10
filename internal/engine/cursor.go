@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 const defaultMaxCursorBytes = 32 << 20 // 32 MiB estimated in-memory row cap

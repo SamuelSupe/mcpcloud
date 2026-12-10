@@ -8,8 +8,8 @@ import (
 	"fmt"
 	cos "github.com/tencentyun/cos-go-sdk-v5"
 	"io"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"net/http"
 	"strings"
 )

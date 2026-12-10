@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 func testProfile() config.Profile {

@@ -12,9 +12,9 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 var ErrCanceled = errors.New("setup canceled")

@@ -1,7 +1,7 @@
 package shared
 
 import (
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"strings"
 	"time"
 )

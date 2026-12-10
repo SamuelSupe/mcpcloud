@@ -14,7 +14,7 @@ import (
 // setupSmoke exercises the generated client arguments against the actual binary,
 // using an offline profile so release validation never needs cloud credentials.
 func setupSmoke() error {
-	dir, err := os.MkdirTemp("", "mcpcloud-setup-smoke-*")
+	dir, err := os.MkdirTemp("", "cloudinquire-setup-smoke-*")
 	if err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func setupSmoke() error {
 	if err := json.Unmarshal(output, &snippet); err != nil {
 		return err
 	}
-	server := snippet.Servers["mcpcloud"]
+	server := snippet.Servers["cloudinquire"]
 	if server.Command != binary || !reflect.DeepEqual(server.Args, []string{"serve", "--transport", "stdio", "--config", path}) || len(server.Env) != 0 {
 		return fmt.Errorf("generated client config does not match executable/configuration")
 	}
@@ -109,7 +109,7 @@ func codexSmoke(dir, configPath string) error {
 	if err := toml.Unmarshal(installed, &cfg); err != nil {
 		return err
 	}
-	server := cfg.Servers["mcpcloud"]
+	server := cfg.Servers["cloudinquire"]
 	if server.Command != binary || !reflect.DeepEqual(server.Args, []string{"serve", "--transport", "stdio", "--config", configPath}) || !reflect.DeepEqual(server.EnvVars, []string{"GOOGLE_APPLICATION_CREDENTIALS"}) {
 		return fmt.Errorf("Codex registration does not match executable/configuration")
 	}

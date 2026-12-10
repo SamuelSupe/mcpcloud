@@ -7,14 +7,14 @@ import (
 	"io"
 	"os"
 
-	"mcpcloud/internal/setup"
+	"github.com/SamuelSupe/cloudinquire/internal/setup"
 )
 
 func clientConfig(args []string, output io.Writer) error {
 	flags := flag.NewFlagSet("client-config", flag.ContinueOnError)
-	path := flags.String("config", "", "MCPCloud configuration file path")
+	path := flags.String("config", "", "CloudInquire configuration file path")
 	binary := flags.String("binary", "", "executable path (default: current executable)")
-	name := flags.String("name", "mcpcloud", "MCP server name")
+	name := flags.String("name", "cloudinquire", "MCP server name")
 	client := flags.String("client", "json", "client format: json (mcpServers) or codex (TOML)")
 	destination := flags.String("output", "", "write a new snippet file; never overwrite an existing file")
 	install := flags.Bool("install", false, "merge the Codex server into its settings; preserve existing entries")

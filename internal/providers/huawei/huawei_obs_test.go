@@ -3,7 +3,7 @@ package huawei
 import (
 	"context"
 	"errors"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"testing"
 	"time"
 )

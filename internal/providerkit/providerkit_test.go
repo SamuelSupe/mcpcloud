@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 func TestKeyedCacheBoundedConcurrentAndNoErrorCaching(t *testing.T) {

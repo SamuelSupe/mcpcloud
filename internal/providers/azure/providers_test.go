@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/engine"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/engine"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -675,9 +675,9 @@ func TestAzureIAMProductUsesAuthorizationResourcesQuery(t *testing.T) {
 		}
 		http.NotFound(w, request)
 	})
-	t.Setenv("MCPCLOUD_TEST_AZURE_TENANT", "adfs")
-	t.Setenv("MCPCLOUD_TEST_AZURE_CLIENT", "client")
-	t.Setenv("MCPCLOUD_TEST_AZURE_SECRET", "secret")
+	t.Setenv("CLOUDINQUIRE_TEST_AZURE_TENANT", "adfs")
+	t.Setenv("CLOUDINQUIRE_TEST_AZURE_CLIENT", "client")
+	t.Setenv("CLOUDINQUIRE_TEST_AZURE_SECRET", "secret")
 	oldTransport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })
 	var graphBody map[string]any
@@ -701,9 +701,9 @@ func TestAzureIAMProductUsesAuthorizationResourcesQuery(t *testing.T) {
 		name: "azure-prod",
 		profile: config.Profile{
 			Credential: config.Credential{Source: "env", Env: map[string]string{
-				"AZURE_TENANT_ID":     "MCPCLOUD_TEST_AZURE_TENANT",
-				"AZURE_CLIENT_ID":     "MCPCLOUD_TEST_AZURE_CLIENT",
-				"AZURE_CLIENT_SECRET": "MCPCLOUD_TEST_AZURE_SECRET",
+				"AZURE_TENANT_ID":     "CLOUDINQUIRE_TEST_AZURE_TENANT",
+				"AZURE_CLIENT_ID":     "CLOUDINQUIRE_TEST_AZURE_CLIENT",
+				"AZURE_CLIENT_SECRET": "CLOUDINQUIRE_TEST_AZURE_SECRET",
 			}},
 			Scopes: config.Scopes{Subscriptions: []string{"sub-1"}},
 		},

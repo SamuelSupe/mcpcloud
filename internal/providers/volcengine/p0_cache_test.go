@@ -3,8 +3,8 @@ package volcengine
 import (
 	"testing"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 func TestVolcengineSessionCachedAndRedirectDisabled(t *testing.T) {

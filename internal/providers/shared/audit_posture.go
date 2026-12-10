@@ -3,8 +3,8 @@ package shared
 import (
 	"context"
 	"errors"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 const AwsAuditOperation = provider.AWSCloudTrailEvidenceOperation

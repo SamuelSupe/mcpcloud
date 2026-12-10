@@ -3,8 +3,8 @@ package providers
 import (
 	"fmt"
 	"math/rand/v2"
-	"mcpcloud/internal/providerkit"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/providerkit"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"

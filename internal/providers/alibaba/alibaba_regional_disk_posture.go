@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	aliecs "github.com/aliyun/alibaba-cloud-sdk-go/services/ecs"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func (a *alibabaAdapter) readRegionalDisk(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {

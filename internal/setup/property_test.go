@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 // Property 16: PlanConfiguration + ApplyConfiguration satisfies CAS revision integrity:

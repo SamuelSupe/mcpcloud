@@ -3,4 +3,4 @@
 profiles: {}
 server:
   listen: 127.0.0.1:8080
-  auth_token_env: MCPCLOUD_AUTH_TOKEN
+  auth_token_env: CLOUDINQUIRE_AUTH_TOKEN

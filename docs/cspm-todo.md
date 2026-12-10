@@ -1,6 +1,6 @@
-# MCPCloud CSPM 查询能力 TODO
+# CloudInquire CSPM 查询能力 TODO
 
-让 Agent 通过 `mcpcloud query` 批量取得七云可比较的安全配置证据，并用 `native-read` 复核单个资源。范围包括 AWS、GCP、Azure、阿里云、华为云、腾讯云和火山引擎。
+让 Agent 通过 `cloudinquire query` 批量取得七云可比较的安全配置证据，并用 `native-read` 复核单个资源。范围包括 AWS、GCP、Azure、阿里云、华为云、腾讯云和火山引擎。
 
 顶层复选框用于统计待办。达到该项的全部验收条件后勾选。部分交付记录在对应待办下，保留实现与验证证据。
 
@@ -14,7 +14,7 @@
 
 数据库备份取证已在 OrbStack Linux arm64 使用独立 CLI 联查 Cloud SQL 标准、Azure PostgreSQL 和华为云 RDS。每个实例走完两页备份历史后得出最新 UTC 时间。模拟 Azure 第二页无权限及华为云在读请求超时时，均保留实例行和资源级错误。受控测试另覆盖空历史、失败的备份、增量日志和请求预算截断。
 
-以串行构建重跑竞态测试后，`internal/provider`、`internal/engine`、`internal/providers` 和 `cmd/mcpcloud` 均通过。
+以串行构建重跑竞态测试后，`internal/provider`、`internal/engine`、`internal/providers` 和 `cmd/cloudinquire` 均通过。
 
 本轮新增受控证据包括 AWS EKS、EBS、AWS Backup、RDS 原生事件、IAM 凭证报告和 CloudTrail 的独立 CLI 路径。测试验证 KMS 权限拒绝时保留磁盘加密字段与资源级错误。GCP 区域防火墙、Backup and DR 计划游标、GKE 端点和磁盘加密，以及 Azure 快照及 TLS 待重启状态通过固定 API 响应验证。阿里云、腾讯云和火山引擎数据库专项通过签名 SDK 请求的受控响应验证。
 

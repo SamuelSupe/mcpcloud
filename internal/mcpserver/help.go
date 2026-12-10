@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 type HelpInput struct {

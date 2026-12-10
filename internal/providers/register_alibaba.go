@@ -2,4 +2,4 @@
 
 package providers
 
-import _ "mcpcloud/internal/providers/alibaba"
+import _ "github.com/SamuelSupe/cloudinquire/internal/providers/alibaba"

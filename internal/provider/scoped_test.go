@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 func TestAzureIAMTargetsSubscriptionOnce(t *testing.T) {

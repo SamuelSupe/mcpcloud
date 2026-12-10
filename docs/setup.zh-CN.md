@@ -3,11 +3,11 @@
 本文描述 v0.2.0 起提供的功能。可直接使用发布包，也可从源码构建：
 
 ```sh
-go build -o mcpcloud ./cmd/mcpcloud
-./mcpcloud init
+go build -o cloudinquire ./cmd/cloudinquire
+./cloudinquire init
 ```
 
-Windows PowerShell 使用 `go build -o mcpcloud.exe ./cmd/mcpcloud` 和 `./mcpcloud.exe init`。默认配置文件为用户主目录下的 `.config/mcpcloud/config.yaml`，可通过 `--config PATH` 指定其他文件。
+Windows PowerShell 使用 `go build -o cloudinquire.exe ./cmd/cloudinquire` 和 `./cloudinquire.exe init`。默认配置文件为用户主目录下的 `.config/cloudinquire/config.yaml`，可通过 `--config PATH` 指定其他文件。
 
 ## 通过 Agent 配置
 
@@ -52,9 +52,9 @@ AWS 会读取共享配置文件中的 profile 名称供选择。GCP 本地默认
 保存后自动运行 `doctor`，并输出 MCP 客户端配置片段。若诊断失败，profile 仍已保存，命令返回非零状态并提示下一步；修复凭证或权限后重跑 `doctor`，无需再次创建同名 profile。
 
 ```sh
-./mcpcloud init --config ./config.yaml --timeout 45s
+./cloudinquire init --config ./config.yaml --timeout 45s
 # 不执行任何云端发现或探测，适合离线准备配置
-./mcpcloud init --config ./config.yaml --offline
+./cloudinquire init --config ./config.yaml --offline
 ```
 
 `--timeout` 默认 30 秒，最大 2 分钟，分别用于发现和保存后的探测阶段，不计入人工回答时间。
@@ -62,10 +62,10 @@ AWS 会读取共享配置文件中的 profile 名称供选择。GCP 本地默认
 ## doctor：区分配置条件与实测证据
 
 ```sh
-./mcpcloud doctor --config ./config.yaml
-./mcpcloud doctor --config ./config.yaml --profile aws-main --timeout 45s
-./mcpcloud doctor --config ./config.yaml --all --json
-./mcpcloud doctor --config ./config.yaml --offline --json
+./cloudinquire doctor --config ./config.yaml
+./cloudinquire doctor --config ./config.yaml --profile aws-main --timeout 45s
+./cloudinquire doctor --config ./config.yaml --all --json
+./cloudinquire doctor --config ./config.yaml --offline --json
 ```
 
 不选 profile 时检查全部启用的 profile；`--profile` 与 `--all` 不能同时使用。无配置、没有启用 profile、未知或停用的名称、非法参数会在探测前失败。
@@ -94,8 +94,8 @@ AWS 会读取共享配置文件中的 profile 名称供选择。GCP 本地默认
 ## 生成 MCP 客户端配置
 
 ```sh
-./mcpcloud client-config --config ./config.yaml
-./mcpcloud client-config --config ./config.yaml --binary /absolute/path/mcpcloud --name cloud-prod --output ./mcpcloud-client.json
+./cloudinquire client-config --config ./config.yaml
+./cloudinquire client-config --config ./config.yaml --binary /absolute/path/cloudinquire --name cloud-prod --output ./cloudinquire-client.json
 ```
 
 默认将当前可执行文件和配置文件转换为绝对路径，输出标准 `mcpServers` JSON。带空格的路径保留为独立参数，不经过 shell 拼接。示例：
@@ -103,8 +103,8 @@ AWS 会读取共享配置文件中的 profile 名称供选择。GCP 本地默认
 ```json
 {
   "mcpServers": {
-    "mcpcloud": {
-      "command": "/absolute/path/mcpcloud",
+    "cloudinquire": {
+      "command": "/absolute/path/cloudinquire",
       "args": ["serve", "--transport", "stdio", "--config", "/absolute/path/config.yaml"]
     }
   }
@@ -119,13 +119,13 @@ AWS 会读取共享配置文件中的 profile 名称供选择。GCP 本地默认
 
 ```sh
 # 仅输出 TOML 预览，不修改 Codex 设置
-./mcpcloud client-config --client codex --config ./config.yaml
+./cloudinquire client-config --client codex --config ./config.yaml
 
 # 自动合并到 Codex 用户设置
-./mcpcloud client-config --client codex --config ./config.yaml --install
+./cloudinquire client-config --client codex --config ./config.yaml --install
 
 # 可选：指定项目配置、服务器名及额外环境变量引用
-./mcpcloud client-config --client codex --config ./config.yaml --install \
+./cloudinquire client-config --client codex --config ./config.yaml --install \
   --codex-config ./project/.codex/config.toml --name cloud-prod \
   --env-var AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE
 ```
@@ -133,8 +133,8 @@ AWS 会读取共享配置文件中的 profile 名称供选择。GCP 本地默认
 生成的原生片段示例（GCP 默认身份）：
 
 ```toml
-[mcp_servers.mcpcloud]
-command = "/absolute/path/mcpcloud"
+[mcp_servers.cloudinquire]
+command = "/absolute/path/cloudinquire"
 args = ["serve", "--transport", "stdio", "--config", "/absolute/path/config.yaml"]
 env_vars = ["GOOGLE_APPLICATION_CREDENTIALS"]
 ```
@@ -151,7 +151,7 @@ env_vars = ["GOOGLE_APPLICATION_CREDENTIALS"]
 {
   "status": "installed",
   "config_path": "/home/user/.codex/config.toml",
-  "server_name": "mcpcloud",
+  "server_name": "cloudinquire",
   "enabled": true,
   "restart_required": true,
   "connection_verified": false

@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 
 	"go.yaml.in/yaml/v3"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 // SaveProfile adds a profile without replacing existing profiles or settings.
@@ -129,7 +129,7 @@ func readConfiguration(path string) ([]byte, bool, error) {
 // replaceConfiguration uses the same atomic save and concurrent-edit check for
 // cloud profiles and client registrations. Writers using this helper hold a lock.
 func replaceConfiguration(path string, original []byte, existed bool, content []byte) error {
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".mcpcloud-*")
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".cloudinquire-*")
 	if err != nil {
 		return err
 	}

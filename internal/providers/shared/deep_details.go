@@ -2,8 +2,8 @@ package shared
 
 import (
 	"fmt"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"strings"
 	"time"
 )

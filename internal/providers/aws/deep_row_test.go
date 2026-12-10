@@ -7,8 +7,8 @@ import (
 	awsbase "github.com/aws/aws-sdk-go-v2/aws"
 	rdstypes "github.com/aws/aws-sdk-go-v2/service/rds/types"
 
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func TestAWSDeepDetailRowsExposeUnifiedPostureAndBoundedRelatedFields(t *testing.T) {

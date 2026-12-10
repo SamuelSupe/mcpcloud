@@ -1,9 +1,9 @@
 package shared
 
 import (
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 func RegionalDatabaseSecurityOperation(cloud model.Provider) provider.Operation {

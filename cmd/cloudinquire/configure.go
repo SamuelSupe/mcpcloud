@@ -10,11 +10,11 @@ import (
 	"os/signal"
 	"time"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/probe"
-	"mcpcloud/internal/providers"
-	"mcpcloud/internal/setup"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/probe"
+	"github.com/SamuelSupe/cloudinquire/internal/providers"
+	"github.com/SamuelSupe/cloudinquire/internal/setup"
 )
 
 type configureResult struct {

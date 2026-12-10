@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 // subMinuteStepProviders lists providers supporting sub-minute metric steps and their allowed steps.

@@ -3,9 +3,9 @@ package alibaba
 import (
 	"context"
 	"github.com/aliyun/alibaba-cloud-sdk-go/services/polardb"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strings"
 	"time"
 )

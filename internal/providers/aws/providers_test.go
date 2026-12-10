@@ -7,10 +7,10 @@ import (
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
-	"mcpcloud/internal/providers/shared"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strings"
 	"testing"
 )
@@ -26,8 +26,8 @@ func TestAWSNativeReadRejectsUnregisteredOperationsBeforeCredentialUse(t *testin
 }
 
 func TestAWSNativeReadAllowsOnlyRegisteredOperationAndStopsAtCredentialBoundary(t *testing.T) {
-	t.Setenv("MCPCLOUD_TEST_AWS_ACCESS", "")
-	t.Setenv("MCPCLOUD_TEST_AWS_SECRET", "")
+	t.Setenv("CLOUDINQUIRE_TEST_AWS_ACCESS", "")
+	t.Setenv("CLOUDINQUIRE_TEST_AWS_SECRET", "")
 	adapter := &awsAdapter{
 		name: "aws-prod",
 		profile: config.Profile{
@@ -35,8 +35,8 @@ func TestAWSNativeReadAllowsOnlyRegisteredOperationAndStopsAtCredentialBoundary(
 			Credential: config.Credential{
 				Source: "env",
 				Env: map[string]string{
-					"AWS_ACCESS_KEY_ID":     "MCPCLOUD_TEST_AWS_ACCESS",
-					"AWS_SECRET_ACCESS_KEY": "MCPCLOUD_TEST_AWS_SECRET",
+					"AWS_ACCESS_KEY_ID":     "CLOUDINQUIRE_TEST_AWS_ACCESS",
+					"AWS_SECRET_ACCESS_KEY": "CLOUDINQUIRE_TEST_AWS_SECRET",
 				},
 			},
 		},

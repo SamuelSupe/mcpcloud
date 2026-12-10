@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/probe"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/probe"
 )
 
 type stubDoctorRunner struct {

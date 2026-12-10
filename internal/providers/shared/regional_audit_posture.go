@@ -2,8 +2,8 @@ package shared
 
 import (
 	"context"
-	"mcpcloud/internal/model"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 const AlibabaAuditOperation = "alibaba.actiontrail.get_trail_evidence"

@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 const (

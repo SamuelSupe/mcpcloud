@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"mcpcloud/internal/config"
-	"mcpcloud/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
 const AzureProviderOperationsCatalog = "azure.authorization.get_provider_operations"

@@ -1,6 +1,6 @@
 # Configuration and runtime
 
-`mcpcloud` uses a YAML configuration containing named, non-secret provider profiles. The exact schema is validated by `validate-config`; use [examples/config.example.yaml](../examples/config.example.yaml) as the starting shape and keep the installed binary's schema output as authoritative.
+`cloudinquire` uses a YAML configuration containing named, non-secret provider profiles. The exact schema is validated by `validate-config`; use [examples/config.example.yaml](../examples/config.example.yaml) as the starting shape and keep the installed binary's schema output as authoritative.
 
 ## Credential rules
 
@@ -78,9 +78,9 @@ For `gcp.audit.get_effective_project_config`, set `options.audit_folder_ids: "12
 Version 0.2.0 provides these setup commands:
 
 ```sh
-./mcpcloud init --config ~/.config/mcpcloud/config.yaml
-./mcpcloud doctor --config ~/.config/mcpcloud/config.yaml --json
-./mcpcloud client-config --config ~/.config/mcpcloud/config.yaml --output ./mcpcloud-client.json
+./cloudinquire init --config ~/.config/cloudinquire/config.yaml
+./cloudinquire doctor --config ~/.config/cloudinquire/config.yaml --json
+./cloudinquire client-config --config ~/.config/cloudinquire/config.yaml --output ./cloudinquire-client.json
 ```
 
 `init` has two steps: reference an existing identity, then explicitly select scopes/regions/domains and optional metrics/cost prerequisites. It previews the new profile before confirmation and adds it without replacing an existing profile. Online setup discovers scope candidates and runs a bounded inventory diagnosis after saving; `--offline` skips both cloud phases. A failed post-save diagnosis leaves the profile saved and exits non-zero. Both cloud phases default to 30 seconds and accept `--timeout` up to two minutes; interactive input is not timed.
@@ -102,14 +102,14 @@ Configure prints one JSON report, including safe `error.code`, `error.field` and
 Validate a configuration without contacting cloud APIs:
 
 ```sh
-./mcpcloud validate-config --config ~/.config/mcpcloud/config.yaml
+./cloudinquire validate-config --config ~/.config/cloudinquire/config.yaml
 ```
 
 Run a fixed read-only profile probe:
 
 ```sh
-./mcpcloud probe-profile --profile aws-prod --config ~/.config/mcpcloud/config.yaml
-./mcpcloud probe-profile --all --config ~/.config/mcpcloud/config.yaml --timeout 45s
+./cloudinquire probe-profile --profile aws-prod --config ~/.config/cloudinquire/config.yaml
+./cloudinquire probe-profile --all --config ~/.config/cloudinquire/config.yaml --timeout 45s
 ```
 
 `probe-profile` requires exactly one of `--profile NAME` and `--all`. Its timeout defaults to 30 seconds and may not exceed two minutes. It first checks each profile's configured readiness, then calls only the first registered `resources` inventory operation with a bounded page size of 100 and follows at most 10 provider cursors, stopping as soon as the declared scope is observed. The JSON report exposes profile/provider, authentication completion, declared and observed scope evidence, capability statuses, operation/region, `scope_verified`, `identity_status`, and sanitized error codes. It does not expose resource rows, request/response bodies, credentials, or principal identity details. A successful fixed read means `authenticated`; it is not proof that a principal identity API was called.
@@ -119,14 +119,14 @@ Scope evidence is deliberately conservative: `ready` requires exactly one config
 Start stdio (the default for desktop MCP clients):
 
 ```sh
-./mcpcloud serve --transport stdio --config ~/.config/mcpcloud/config.yaml
+./cloudinquire serve --transport stdio --config ~/.config/cloudinquire/config.yaml
 ```
 
 Start local Streamable HTTP:
 
 ```sh
-export MCPCLOUD_AUTH_TOKEN='provided by the process secret environment'
-./mcpcloud serve --transport http --config ~/.config/mcpcloud/config.yaml
+export CLOUDINQUIRE_AUTH_TOKEN='provided by the process secret environment'
+./cloudinquire serve --transport http --config ~/.config/cloudinquire/config.yaml
 ```
 
 HTTP endpoints:
@@ -135,7 +135,7 @@ HTTP endpoints:
 - `/healthz`: process health check.
 - `/readyz`: requires the same Bearer token and Host/Origin checks as `/mcp`. It caches both fixed profile reports and probe errors for one minute from probe completion. Concurrent requests share one refresh; the first request after expiry starts a new bounded inventory probe. The refresh is independent of the initiating request cancellation and has its own timeout. Reports contain only aggregate `profiles`, `ready`, `degraded`, and `not_ready` counts plus probe/cache timestamps, and never profile rows or credentials. `ready` and `degraded` return HTTP 200; `not_ready` or a probe failure returns HTTP 503. A probe error returns only `status=not_ready` and `error_code=probe_failed`, without the underlying error message.
 
-Loopback binding, a non-empty Bearer token, and Host/Origin validation are the safe defaults. Configure the token environment variable with `server.auth_token_env` (default `MCPCLOUD_AUTH_TOKEN`); configure `server.allowed_hosts` and `server.allowed_origins` for the deployment. If remote access is required, terminate TLS and enforce network policy in an external reverse proxy. Keep the MCP process bound to a private interface unless the deployment explicitly supplies that boundary.
+Loopback binding, a non-empty Bearer token, and Host/Origin validation are the safe defaults. Configure the token environment variable with `server.auth_token_env` (default `CLOUDINQUIRE_AUTH_TOKEN`); configure `server.allowed_hosts` and `server.allowed_origins` for the deployment. If remote access is required, terminate TLS and enforce network policy in an external reverse proxy. Keep the MCP process bound to a private interface unless the deployment explicitly supplies that boundary.
 
 ## Limits and lifecycle
 

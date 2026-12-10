@@ -2,7 +2,7 @@ package shared
 
 import (
 	"context"
-	"mcpcloud/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
 
 // Optional control plane reads share the cluster's request budget and keep independent evidence on failure.
