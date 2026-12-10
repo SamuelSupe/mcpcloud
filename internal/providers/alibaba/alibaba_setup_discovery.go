@@ -2,10 +2,10 @@ package alibaba
 
 import (
 	"context"
-	alists "github.com/aliyun/alibaba-cloud-sdk-go/services/sts"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	alists "github.com/aliyun/alibaba-cloud-sdk-go/services/sts"
 )
 
 func init() {

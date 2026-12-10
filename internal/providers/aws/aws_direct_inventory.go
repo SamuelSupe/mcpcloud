@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	awsbase "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
@@ -13,9 +16,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
-	"github.com/SamuelSupe/cloudinquire/internal/model"
-	"github.com/SamuelSupe/cloudinquire/internal/provider"
-	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strings"
 )
 

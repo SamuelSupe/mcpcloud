@@ -2,12 +2,12 @@ package volcengine
 
 import (
 	"context"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	volcecs "github.com/volcengine/volcengine-go-sdk/service/ecs"
 	volc "github.com/volcengine/volcengine-go-sdk/volcengine"
 	"github.com/volcengine/volcengine-go-sdk/volcengine/request"
 	"github.com/volcengine/volcengine-go-sdk/volcengine/session"
-	"github.com/SamuelSupe/cloudinquire/internal/provider"
-	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strings"
 	"time"
 )

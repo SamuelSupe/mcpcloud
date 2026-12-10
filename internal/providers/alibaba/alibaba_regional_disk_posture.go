@@ -3,9 +3,9 @@ package alibaba
 import (
 	"context"
 	"encoding/json"
-	aliecs "github.com/aliyun/alibaba-cloud-sdk-go/services/ecs"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	aliecs "github.com/aliyun/alibaba-cloud-sdk-go/services/ecs"
 )
 
 func (a *alibabaAdapter) readRegionalDisk(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {

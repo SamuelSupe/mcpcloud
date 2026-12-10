@@ -3,10 +3,10 @@ package azure
 import (
 	"context"
 	"fmt"
-	"io"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"

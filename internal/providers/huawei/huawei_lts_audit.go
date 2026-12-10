@@ -2,12 +2,12 @@ package huawei
 
 import (
 	"context"
-	lts "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/lts/v2"
-	ltsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/lts/v2/model"
-	ltsregion "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/lts/v2/region"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	lts "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/lts/v2"
+	ltsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/lts/v2/model"
+	ltsregion "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/lts/v2/region"
 	"regexp"
 	"strconv"
 	"time"

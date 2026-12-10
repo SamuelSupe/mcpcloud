@@ -3,9 +3,9 @@ package alibaba
 import (
 	"context"
 	"encoding/json"
-	kv "github.com/aliyun/alibaba-cloud-sdk-go/services/r_kvstore"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	kv "github.com/aliyun/alibaba-cloud-sdk-go/services/r_kvstore"
 	"strings"
 	"testing"
 )

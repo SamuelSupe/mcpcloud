@@ -2,12 +2,12 @@ package huawei
 
 import (
 	"context"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	hwbasic "github.com/huaweicloud/huaweicloud-sdk-go-v3/core/auth/basic"
 	hwkms "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/kms/v2"
 	hwkmsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/kms/v2/model"
 	hwkmsregion "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/kms/v2/region"
-	"github.com/SamuelSupe/cloudinquire/internal/provider"
-	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func huaweiKeyManager(ctx context.Context, target shared.GroupRuleTarget, credentials *hwbasic.Credentials, key string) (string, int, error) {

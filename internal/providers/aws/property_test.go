@@ -2,9 +2,9 @@ package aws
 
 import (
 	"encoding/json"
-	"math/rand/v2"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"math/rand/v2"
 	"net/netip"
 	"testing"
 )

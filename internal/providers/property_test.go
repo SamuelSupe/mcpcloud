@@ -2,9 +2,9 @@ package providers
 
 import (
 	"fmt"
-	"math/rand/v2"
 	"github.com/SamuelSupe/cloudinquire/internal/providerkit"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"

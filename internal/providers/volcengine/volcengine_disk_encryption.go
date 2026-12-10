@@ -3,11 +3,11 @@ package volcengine
 import (
 	"context"
 	"encoding/json"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"github.com/volcengine/volcengine-go-sdk/service/cloudcontrol"
 	"github.com/volcengine/volcengine-go-sdk/service/kms"
 	"github.com/volcengine/volcengine-go-sdk/volcengine/session"
-	"github.com/SamuelSupe/cloudinquire/internal/provider"
-	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"regexp"
 	"slices"
 	"strings"

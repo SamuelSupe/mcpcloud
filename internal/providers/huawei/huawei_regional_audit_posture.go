@@ -2,11 +2,11 @@ package huawei
 
 import (
 	"context"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	cts "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cts/v3"
 	ctsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cts/v3/model"
 	ctsregion "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cts/v3/region"
-	"github.com/SamuelSupe/cloudinquire/internal/provider"
-	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
 
 func (a *huaweiAdapter) readCTSTrackers(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {

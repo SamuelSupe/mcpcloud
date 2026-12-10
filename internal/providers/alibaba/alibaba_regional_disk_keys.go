@@ -3,9 +3,9 @@ package alibaba
 import (
 	"context"
 	"encoding/json"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/requests"
 	alikms "github.com/aliyun/alibaba-cloud-sdk-go/services/kms"
-	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strings"
 )
 

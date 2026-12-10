@@ -2,12 +2,12 @@ package huawei
 
 import (
 	"context"
-	ces "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ces/v1"
-	cesmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ces/v1/model"
-	cesregion "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ces/v1/region"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	ces "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ces/v1"
+	cesmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ces/v1/model"
+	cesregion "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ces/v1/region"
 	"strings"
 )
 

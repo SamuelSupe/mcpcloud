@@ -1,12 +1,12 @@
 package huawei
 
 import (
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/auth/basic"
 	ccemodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cce/v3/model"
 	vpc "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/vpc/v3"
 	vpcmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/vpc/v3/model"
 	vpcregion "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/vpc/v3/region"
-	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"sort"
 )
 

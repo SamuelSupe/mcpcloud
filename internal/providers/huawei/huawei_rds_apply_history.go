@@ -2,10 +2,10 @@ package huawei
 
 import (
 	"context"
-	rds "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rds/v3"
-	rdsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rds/v3/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	rds "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rds/v3"
+	rdsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rds/v3/model"
 	"time"
 )
 

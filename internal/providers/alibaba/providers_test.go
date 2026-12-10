@@ -2,12 +2,12 @@ package alibaba
 
 import (
 	"context"
-	alics "github.com/aliyun/alibaba-cloud-sdk-go/services/cs"
-	aliecs "github.com/aliyun/alibaba-cloud-sdk-go/services/ecs"
-	alirds "github.com/aliyun/alibaba-cloud-sdk-go/services/rds"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	alics "github.com/aliyun/alibaba-cloud-sdk-go/services/cs"
+	aliecs "github.com/aliyun/alibaba-cloud-sdk-go/services/ecs"
+	alirds "github.com/aliyun/alibaba-cloud-sdk-go/services/rds"
 	"testing"
 )
 

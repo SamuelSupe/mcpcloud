@@ -1,10 +1,10 @@
 package gcp
 
 import (
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"net/http"
 	"net/url"
 	"regexp"

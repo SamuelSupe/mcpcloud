@@ -6,9 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"go.yaml.in/yaml/v3"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"go.yaml.in/yaml/v3"
 )
 
 // SaveProfile adds a profile without replacing existing profiles or settings.

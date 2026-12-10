@@ -2,10 +2,10 @@ package alibaba
 
 import (
 	"context"
-	aliecs "github.com/aliyun/alibaba-cloud-sdk-go/services/ecs"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	aliecs "github.com/aliyun/alibaba-cloud-sdk-go/services/ecs"
 	"strings"
 	"time"
 )

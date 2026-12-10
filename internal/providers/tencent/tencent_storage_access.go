@@ -6,10 +6,10 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	cos "github.com/tencentyun/cos-go-sdk-v5"
-	"io"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	cos "github.com/tencentyun/cos-go-sdk-v5"
+	"io"
 	"net/http"
 	"strings"
 )

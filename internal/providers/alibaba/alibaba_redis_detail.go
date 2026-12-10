@@ -2,10 +2,10 @@ package alibaba
 
 import (
 	"context"
-	kv "github.com/aliyun/alibaba-cloud-sdk-go/services/r_kvstore"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	kv "github.com/aliyun/alibaba-cloud-sdk-go/services/r_kvstore"
 	"strings"
 	"time"
 )

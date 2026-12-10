@@ -2,12 +2,12 @@ package volcengine
 
 import (
 	"context"
-	"github.com/volcengine/volcengine-go-sdk/service/iam"
-	"github.com/volcengine/volcengine-go-sdk/service/sts"
-	"github.com/volcengine/volcengine-go-sdk/volcengine/response"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"github.com/volcengine/volcengine-go-sdk/service/iam"
+	"github.com/volcengine/volcengine-go-sdk/service/sts"
+	"github.com/volcengine/volcengine-go-sdk/volcengine/response"
 	"strings"
 )
 

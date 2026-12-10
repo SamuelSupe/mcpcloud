@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pelletier/go-toml/v2"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/setup"
+	"github.com/pelletier/go-toml/v2"
 )
 
 func TestOfflineSetupDoctorAndClientConfiguration(t *testing.T) {

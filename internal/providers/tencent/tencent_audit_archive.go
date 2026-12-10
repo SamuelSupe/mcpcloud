@@ -2,10 +2,10 @@ package tencent
 
 import (
 	"context"
-	cos "github.com/tencentyun/cos-go-sdk-v5"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	cos "github.com/tencentyun/cos-go-sdk-v5"
 	"regexp"
 	"strings"
 	"time"

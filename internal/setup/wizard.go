@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"go.yaml.in/yaml/v3"
 )
 
 var ErrCanceled = errors.New("setup canceled")

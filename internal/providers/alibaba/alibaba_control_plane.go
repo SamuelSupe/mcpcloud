@@ -2,10 +2,10 @@ package alibaba
 
 import (
 	"encoding/json"
-	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/requests"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/requests"
 	"net/netip"
 	"net/url"
 	"strings"

@@ -3,9 +3,9 @@ package huawei
 import (
 	"context"
 	"encoding/xml"
-	"io"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"io"
 	"regexp"
 	"strings"
 )

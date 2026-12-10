@@ -2,10 +2,10 @@ package aws
 
 import (
 	"context"
-	awsbase "github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	awsbase "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/rds"
 )
 
 func (a *awsAdapter) readRDSTLSParameters(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {

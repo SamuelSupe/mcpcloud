@@ -3,6 +3,10 @@ package volcengine
 import (
 	"context"
 	"fmt"
+	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	volctos "github.com/volcengine/ve-tos-golang-sdk/v2/tos"
 	volctosenum "github.com/volcengine/ve-tos-golang-sdk/v2/tos/enum"
 	volcecs "github.com/volcengine/volcengine-go-sdk/service/ecs"
@@ -12,10 +16,6 @@ import (
 	volcvke "github.com/volcengine/volcengine-go-sdk/service/vke"
 	volc "github.com/volcengine/volcengine-go-sdk/volcengine"
 	volcsession "github.com/volcengine/volcengine-go-sdk/volcengine/session"
-	"github.com/SamuelSupe/cloudinquire/internal/config"
-	"github.com/SamuelSupe/cloudinquire/internal/model"
-	"github.com/SamuelSupe/cloudinquire/internal/provider"
-	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"strings"
 	"testing"
 )

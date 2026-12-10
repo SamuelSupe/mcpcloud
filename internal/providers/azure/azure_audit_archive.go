@@ -3,11 +3,11 @@ package azure
 import (
 	"context"
 	"encoding/xml"
-	"io"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providerkit"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"

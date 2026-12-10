@@ -2,11 +2,11 @@ package alibaba
 
 import (
 	"context"
-	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/responses"
-	aliram "github.com/aliyun/alibaba-cloud-sdk-go/services/ram"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/responses"
+	aliram "github.com/aliyun/alibaba-cloud-sdk-go/services/ram"
 	"regexp"
 )
 

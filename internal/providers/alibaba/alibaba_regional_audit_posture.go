@@ -2,9 +2,9 @@ package alibaba
 
 import (
 	"context"
-	actiontrail "github.com/aliyun/alibaba-cloud-sdk-go/services/actiontrail"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	actiontrail "github.com/aliyun/alibaba-cloud-sdk-go/services/actiontrail"
 )
 
 func (a *alibabaAdapter) readTrailAudit(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {

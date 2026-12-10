@@ -2,13 +2,13 @@ package alibaba
 
 import (
 	"context"
-	"github.com/aliyun/alibaba-cloud-sdk-go/sdk"
-	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth"
-	alicred "github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth/credentials"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providerkit"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk"
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth"
+	alicred "github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth/credentials"
 	"net/http"
 )
 

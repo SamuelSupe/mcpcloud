@@ -10,9 +10,9 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/pelletier/go-toml/v2"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/pelletier/go-toml/v2"
 )
 
 // CodexClientConfig generates a native stdio table. Environment references are

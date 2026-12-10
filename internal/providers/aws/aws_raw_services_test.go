@@ -2,10 +2,10 @@ package aws
 
 import (
 	"context"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	awsbase "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"io"
-	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"net/http"
 	"strings"
 	"testing"

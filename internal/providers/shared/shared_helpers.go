@@ -3,9 +3,9 @@ package shared
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"

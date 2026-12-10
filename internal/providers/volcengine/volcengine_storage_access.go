@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	tos "github.com/volcengine/ve-tos-golang-sdk/v2/tos"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	tos "github.com/volcengine/ve-tos-golang-sdk/v2/tos"
 	"net/http"
 	"strings"
 )

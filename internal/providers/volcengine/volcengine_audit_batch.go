@@ -2,10 +2,10 @@ package volcengine
 
 import (
 	"context"
-	volctrail "github.com/volcengine/volcengine-go-sdk/service/cloudtrail"
-	volc "github.com/volcengine/volcengine-go-sdk/volcengine"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	volctrail "github.com/volcengine/volcengine-go-sdk/service/cloudtrail"
+	volc "github.com/volcengine/volcengine-go-sdk/volcengine"
 	"strings"
 	"time"
 )

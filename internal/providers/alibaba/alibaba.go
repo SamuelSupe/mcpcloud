@@ -3,13 +3,13 @@ package alibaba
 import (
 	"context"
 	"encoding/json"
-	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/requests"
-	aliresource "github.com/aliyun/alibaba-cloud-sdk-go/services/resourcecenter"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providerkit"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/requests"
+	aliresource "github.com/aliyun/alibaba-cloud-sdk-go/services/resourcecenter"
 	"strings"
 	"time"
 )

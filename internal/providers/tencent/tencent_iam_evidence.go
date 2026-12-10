@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	tencent "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	tencent "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
 	"strconv"
 	"strings"
 )
