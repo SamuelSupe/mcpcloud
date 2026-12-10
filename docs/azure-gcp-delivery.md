@@ -1,10 +1,10 @@
-# Azure/GCP candidate delivery and rollback
+# CloudInquire Azure/GCP deployment verification and rollback
 
-This change combines the validated Azure/GCP implementation with delivery baseline `eb600d6cacfde14454d746327fea1937300690fc`. The original deployed binary/configuration is retained. A repository merge does not replace a running deployment. The [final acceptance record](validation/azure-gcp/20261012/README.md) distinguishes functional acceptance, deferred Azure costs, optional extensions and incomplete audit evidence.
+Use this guide to verify a new CloudInquire build alongside an existing Azure/GCP deployment. For the historical validation, see the [original acceptance record](validation/azure-gcp/20261012/README.md) and [October 13 follow-up](validation/azure-gcp/20261013/README.md). The evidence applies to the configurations and sample resources recorded there.
 
 ## Build and verification
 
-Use Go 1.26.5 and a clean checkout of the integration commit:
+Use Go 1.26.5 and a clean checkout of the commit you plan to verify:
 
 ```powershell
 go test ./...
@@ -17,7 +17,7 @@ The explicit flags permit binary hash comparison between clean checkouts on the 
 
 Copy the separately reviewed validation configuration into an isolated candidate configuration. Keep resource scope restricted to the approved subscription/project, use a distinct loopback listen port, and set `allowed_hosts` to that port. Actual validated credentials remain in external files or environment variables; never commit them or include them in an artifact package.
 
-Azure uses the configured Entra identity through `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_CLIENT_SECRET`. GCP uses the external file referenced by `GOOGLE_APPLICATION_CREDENTIALS`. Load the MCP bearer through the configured `auth_token_env` (`CLOUDINQUIRE_AUTH_TOKEN` in the local validation configuration).
+Azure uses the configured Entra identity through `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_CLIENT_SECRET`. GCP uses the external file referenced by `GOOGLE_APPLICATION_CREDENTIALS`. Load the MCP bearer through the environment variable named by `server.auth_token_env`. New configurations default to `CLOUDINQUIRE_AUTH_TOKEN`. The dated validation examples explicitly use `MCPCLOUD_AUTH_TOKEN`; keep that setting and variable together, or change both to the current name.
 
 ```powershell
 ./cloudinquire.azure-gcp-integration.exe serve --transport http --config ./config.azure-gcp.integration.yaml
@@ -50,9 +50,9 @@ Do not broaden IAM merely because a read returns no rows. Check provider-native 
 
 ## Acceptance scope and known limits
 
-Live verification covers both clouds' test inventories, network details, actual Nodes/Pods, scoped Pod continuation, objects and selected monitoring windows. GCP real cost data is reconciled to the export table. Two existing GCP buckets provide nonzero capacity metrics; the newly created validation bucket still has no provider-native capacity series. The approved project has no global BackendService for live global health/detail acceptance; those paths are covered by unit tests only.
+The recorded live verification covers both clouds’ test inventories, network details, Nodes and Pods, Pod pagination, object metadata and selected monitoring windows. GCP cost samples were reconciled to the export table. The October 13 follow-up verified nonzero capacity metrics for the new test bucket and obtained matching live detail and health results for a global BackendService.
 
-Azure's current classic Sponsorship subscription does not support the selected cost API and remains outside this delivery's live cost acceptance at the user's request. Other products, dimensions, private GKE endpoints, application-level health and invoice PDFs are not claimed by these checks.
+Azure live cost acceptance remains deferred for the tested classic Sponsorship subscription. Other products, dimensions, private GKE endpoints, application-level health and invoice PDFs are not claimed by these checks.
 
 Azure inventories classify exact ARM resource types. VM scale sets are not ordinary VM rows, and workspaces or AI accounts are not alert rules. Enable `logging` in the Azure services list to expose logging metadata. IAM is queried once at subscription scope because authorization resources have no regional location; explicit DSL region filters still apply afterward. Live verification reconciles 22 IAM rows with the native inventory. Both clouds' alert inventories now have positive acceptance using user-authorized disabled test rules with no notification targets. Azure metric alerts have ARM location `global`; the [monitoring-only example](validation/azure-gcp/20261012/alerts.example.yaml) permits this location separately from the regional metrics profile. Use the intended profile/configuration instead of expecting a region-restricted inventory to include global resources.
 

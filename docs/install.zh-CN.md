@@ -140,15 +140,15 @@ v0.6.0 的 `query` 和 `native-read` 在 stdout 输出一个 JSON 对象，审�
 
 CloudInquire 提供七云 `network_rules`。用 `cloudinquire schema --source network_rules --kind network_rule` 查询字段和权限，使用 `cloudinquire help dsl` 查看英文示例。安全组读取失败时，可从 `errors[].resource_id` 定位受影响的组并按需复核。
 
-七云均支持 `storage_access`。用 `cloudinquire schema --source storage_access` 查看各云的字段、权限和原生复核操作。脚本应结合 `attributes.evidence` 判断证据是否齐备，并检查 `coverage` 和 `errors`。缺失字段表示未知或不适用。 [存储权限查询示例](dsl.md#storage-access)
+七云均支持 `storage_access`。用 `cloudinquire schema --source storage_access` 查看各云的字段、权限和原生复核操作。脚本应结合 `attributes.evidence` 判断证据是否齐备，并检查 `coverage` 和 `errors`。缺失字段表示未知或不适用。 [存储权限查询示例](https://github.com/SamuelSupe/cloudinquire/blob/v0.6.0/docs/dsl.md#storage-access)
 
-`database_posture` 支持 AWS RDS、GCP Cloud SQL、Azure PostgreSQL Flexible Server 和华为云 RDS。用 `cloudinquire schema --source database_posture` 查看字段和权限。筛选公开端点或允许明文连接的实例时，先检查 `attributes.evidence`，确认对应设置已采集。 [数据库查询示例](dsl.md#managed-database-posture)
+`database_posture` 支持 AWS RDS、GCP Cloud SQL、Azure PostgreSQL Flexible Server 和华为云 RDS。用 `cloudinquire schema --source database_posture` 查看字段和权限。筛选公开端点或允许明文连接的实例时，先检查 `attributes.evidence`，确认对应设置已采集。 [数据库查询示例](https://github.com/SamuelSupe/cloudinquire/blob/v0.6.0/docs/dsl.md#managed-database-posture)
 
-在 `database_posture` 中加入 `include backups` 可读取 AWS Backup 恢复点、Cloud SQL 标准备份、Azure PostgreSQL Flexible Server 和华为云 RDS 最近一次成功备份的完成时间。Cloud SQL 增强备份另行输出计划报告的最近一致性时间。新增权限见 `backup_query_permissions`。 [备份取证示例](dsl.md#completed-database-backups)
+在 `database_posture` 中加入 `include backups` 可读取 AWS Backup 恢复点、Cloud SQL 标准备份、Azure PostgreSQL Flexible Server 和华为云 RDS 最近一次成功备份的完成时间。Cloud SQL 增强备份另行输出计划报告的最近一致性时间。新增权限见 `backup_query_permissions`。 [备份取证示例](https://github.com/SamuelSupe/cloudinquire/blob/v0.6.0/docs/dsl.md#completed-database-backups)
 
-用 `cloudinquire schema --source audit_posture` 查看七云审计读取的作用域、权限与取证字段。`cloudinquire help dsl` 提供可直接改用自身 profile 的英文查询示例。需要判断日志投递或上级继承时，检查每条记录的 `attributes.evidence`。 [审计查询示例](dsl.md#audit-posture)
+用 `cloudinquire schema --source audit_posture` 查看七云审计读取的作用域、权限与取证字段。`cloudinquire help dsl` 提供可直接改用自身 profile 的英文查询示例。需要判断日志投递或上级继承时，检查每条记录的 `attributes.evidence`。 [审计查询示例](https://github.com/SamuelSupe/cloudinquire/blob/v0.6.0/docs/dsl.md#audit-posture)
 
-在 `resources` 中加入 `include posture` 可读取已支持的集群控制面配置、虚机网络关联、七云支持的磁盘和快照配置与关联。使用 `cloudinquire schema --source resources --kind cluster` 查看字段、权限和原生操作。 [资源取证示例](dsl.md#resource-posture) 使用 `cloudinquire schema --source resources --kind cluster` 查看端点来源规则、Secrets 密钥归属及其所需权限。
+在 `resources` 中加入 `include posture` 可读取已支持的集群控制面配置、虚机网络关联、七云支持的磁盘和快照配置与关联。使用 `cloudinquire schema --source resources --kind cluster` 查看端点来源规则、Secrets 密钥归属及其所需权限。 [资源取证示例](https://github.com/SamuelSupe/cloudinquire/blob/v0.6.0/docs/dsl.md#resource-posture)
 
 例如，指定了不存在的配置文件时：
 
@@ -189,6 +189,8 @@ fi
 ```
 
 运行 `cloudinquire help native-read` 查看参数文件和详情操作示例，运行 `cloudinquire help errors` 查看部分失败和截断的处理方式。
+
+<a id="connect-an-mcp-client"></a>
 
 ## 6. 接入 MCP 客户端
 

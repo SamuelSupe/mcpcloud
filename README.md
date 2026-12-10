@@ -1,8 +1,10 @@
+![CloudInquire logo](assets/brand/cloudinquire.svg)
+
 # CloudInquire
 
 CloudInquire is a read-only query tool for multi-cloud environments. Use one query language to inspect cloud resources, IAM, security configuration, metrics, and costs from a terminal or an MCP client. The same binary runs both interfaces and reads from **AWS, Google Cloud, Azure, Alibaba Cloud, Huawei Cloud, Tencent Cloud, and Volcengine**.
 
-[Download v0.6.0](https://github.com/SamuelSupe/cloudinquire/releases/tag/v0.6.0) · [中文安装指南](docs/install.zh-CN.md) · [DSL reference](docs/dsl.md) · [MCP tools](docs/tools.md)
+[Download v0.6.0](https://github.com/SamuelSupe/cloudinquire/releases/tag/v0.6.0) · [中文安装指南](docs/install.zh-CN.md) · [DSL reference](docs/dsl.md) · [MCP tools](docs/tools.md) · [Logo](assets/brand/README.md)
 
 ## Install
 

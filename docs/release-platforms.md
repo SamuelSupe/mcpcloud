@@ -1,6 +1,6 @@
 # 发布平台与架构
 
-核对日期：2026-10-29。本文件只说明 CloudInquire 的平台选择，不表示它与 DataKit 或观测云平台使用同一发行流程。
+CloudInquire 的当前发行包覆盖 Linux 和 Windows 的 amd64、arm64。历史版本的程序包使用当时的 MCPCloud 名称。
 
 ## v0.2.0 已发布程序包
 

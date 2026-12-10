@@ -93,6 +93,8 @@ func build() error {
 	}
 	files := map[string]string{
 		"README.md":                     "README.md",
+		"assets/brand/README.md":        "assets/brand/README.md",
+		"assets/brand/cloudinquire.svg": "assets/brand/cloudinquire.svg",
 		"docs/install.zh-CN.md":         "docs/install.zh-CN.md",
 		"docs/setup.zh-CN.md":           "docs/setup.zh-CN.md",
 		"docs/agent-setup.md":           "docs/agent-setup.md",
