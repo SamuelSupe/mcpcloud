@@ -210,7 +210,8 @@ func (e *Engine) QueryAll(ctx context.Context, query dsl.Query) (model.QueryResu
 	requests, scanned := 0, 0
 	anyPageRead := false
 	filterErrorCount := 0
-	truncated := false
+	inputTruncated := false
+	limitTruncated := false
 	for _, result := range results {
 		anyPageRead = anyPageRead || result.hasPage
 		requests += result.page.Requests
@@ -224,15 +225,18 @@ func (e *Engine) QueryAll(ctx context.Context, query dsl.Query) (model.QueryResu
 			coverage.Succeeded++
 		}
 		if len(result.issues) != 0 {
-			truncated = true
+			inputTruncated = true
 			errorsOut = append(errorsOut, result.issues...)
 			if result.omittedIssues > 0 {
 				err := &provider.Error{Code: "provider_issues_truncated", Message: fmt.Sprintf("%d additional provider issues exceeded the per-target reporting limit", result.omittedIssues)}
 				errorsOut = append(errorsOut, toQueryError(result.target, err))
 			}
 		}
-		if result.moreRows {
-			truncated = true
+		if result.inputTruncated {
+			inputTruncated = true
+		}
+		if result.limitTruncated {
+			limitTruncated = true
 		}
 		remaining := max(0, maxFilterErrors-filterErrorCount)
 		for _, message := range result.filterErrors[:min(remaining, len(result.filterErrors))] {
@@ -240,6 +244,9 @@ func (e *Engine) QueryAll(ctx context.Context, query dsl.Query) (model.QueryResu
 		}
 		filterErrorCount += result.filterErrorCount
 		rows = append(rows, result.page.Rows...)
+	}
+	if anyPageRead && coverage.Failed > 0 {
+		inputTruncated = true
 	}
 	if filterErrorCount > maxFilterErrors {
 		errorsOut = append(errorsOut, model.QueryError{Code: "filter_errors_truncated", Message: fmt.Sprintf("%d additional filter errors omitted after the %d-error limit", filterErrorCount-maxFilterErrors, maxFilterErrors)})
@@ -253,7 +260,7 @@ func (e *Engine) QueryAll(ctx context.Context, query dsl.Query) (model.QueryResu
 	}
 	if len(rows) > query.Limit {
 		rows = sortTopRows(rows, query.Sort, query.Limit)
-		truncated = true
+		limitTruncated = true
 	} else {
 		sortRows(rows, query.Sort)
 	}
@@ -262,19 +269,28 @@ func (e *Engine) QueryAll(ctx context.Context, query dsl.Query) (model.QueryResu
 	status := "ok"
 	if !anyPageRead {
 		status = "failed"
-	} else if coverage.Failed > 0 || len(errorsOut) > 0 {
+	} else if coverage.Failed > 0 || coverage.Incomplete > 0 || len(errorsOut) > 0 {
 		status = "partial"
 	}
 	if len(rows) == 0 {
 		rows = nil
 	}
+	truncated := inputTruncated || limitTruncated
 	result.Status = status
 	result.Columns = columns
 	result.Rows = rows
 	result.Coverage = coverage
 	result.Errors = errorsOut
-	result.Stats = model.QueryStats{Requests: requests, Scanned: scanned, Returned: len(rows), Truncated: truncated,
-		DurationMS: e.now().Sub(started).Milliseconds(), ObservedAt: e.now().UTC()}
+	result.Stats = model.QueryStats{
+		Requests:       requests,
+		Scanned:        scanned,
+		Returned:       len(rows),
+		Truncated:      truncated,
+		InputTruncated: inputTruncated,
+		LimitTruncated: limitTruncated,
+		DurationMS:     e.now().Sub(started).Milliseconds(),
+		ObservedAt:     e.now().UTC(),
+	}
 	return result, nil
 }
 

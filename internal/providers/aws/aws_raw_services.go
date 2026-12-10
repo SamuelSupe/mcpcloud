@@ -23,12 +23,14 @@ import (
 type rawCachePage struct {
 	Clusters []struct {
 		ID     string `xml:"CacheClusterId"`
+		ARN    string `xml:"ARN"`
 		Engine string `xml:"Engine"`
 		Status string `xml:"CacheClusterStatus"`
 		Nodes  int    `xml:"NumCacheNodes"`
 	} `xml:"DescribeCacheClustersResult>CacheClusters>CacheCluster"`
 	Groups []struct {
 		ID     string `xml:"ReplicationGroupId"`
+		ARN    string `xml:"ARN"`
 		Status string `xml:"Status"`
 		Engine string `xml:"Engine"`
 	} `xml:"DescribeReplicationGroupsResult>ReplicationGroups>ReplicationGroup"`
@@ -163,12 +165,22 @@ func (a *awsAdapter) rawElastiCache(ctx context.Context, cfg awsbase.Config, req
 		return shared.NewDeepDetailRow(a.Provider(), a.name, id, id, "elasticache", "AWS::ElastiCache::"+kind, "database", "cache", region, account)
 	}
 	for _, v := range out.Clusters {
+		if v.ARN != "" {
+			if arnErr := verifyAWSResourceARN(v.ARN, "elasticache", region, account, req.Operation, "an ElastiCache cache cluster"); arnErr != nil {
+				return provider.Page{Requests: 1}, arnErr
+			}
+		}
 		r := row(v.ID, "CacheCluster")
 		r["state"] = v.Status
 		r["attributes"] = map[string]any{"engine": v.Engine, "node_count": v.Nodes}
 		rows = append(rows, r)
 	}
 	for _, v := range out.Groups {
+		if v.ARN != "" {
+			if arnErr := verifyAWSResourceARN(v.ARN, "elasticache", region, account, req.Operation, "an ElastiCache replication group"); arnErr != nil {
+				return provider.Page{Requests: 1}, arnErr
+			}
+		}
 		r := row(v.ID, "ReplicationGroup")
 		r["state"] = v.Status
 		r["attributes"] = map[string]any{"engine": v.Engine}
@@ -208,6 +220,9 @@ func (a *awsAdapter) rawECS(ctx context.Context, cfg awsbase.Config, req provide
 		if e != nil {
 			return provider.Page{}, e
 		}
+		if arnErr := verifyAWSResourceARN(cluster, "ecs", region, account, req.Operation, "an ECS cluster ARN"); arnErr != nil {
+			return provider.Page{}, arnErr
+		}
 		payload["cluster"] = cluster
 	}
 	b, _ := json.Marshal(payload)
@@ -240,6 +255,9 @@ func (a *awsAdapter) rawECS(ctx context.Context, cfg awsbase.Config, req provide
 	}
 	providerRows := []map[string]any{}
 	for _, id := range values {
+		if arnErr := verifyAWSResourceARN(id, "ecs", region, account, req.Operation, "an ECS "+kind); arnErr != nil {
+			return provider.Page{Requests: 1}, arnErr
+		}
 		providerRows = append(providerRows, shared.NewDeepDetailRow(a.Provider(), a.name, id, shared.LastName(id), "ecs", "AWS::ECS::"+ecsResourceKind(kind), "compute", kind, region, account))
 	}
 	if cursor.Offset >= len(providerRows) && cursor.Offset != 0 {

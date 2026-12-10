@@ -4,7 +4,7 @@
 
 ```sh
 go test -count=1 ./...
-go run ./scripts/release --version v0.6.0 --out dist/v0.6.0
+go run ./scripts/release --version v0.6.1 --out dist/v0.6.1
 ```
 
 如需从源码按需裁剪单云或多云二进制（不用于正式七云发行包），可组合使用 `no_aws`、`no_gcp`、`no_azure`、`no_alibaba`、`no_huawei`、`no_tencent`、`no_volcengine` 构建标签：
@@ -24,7 +24,7 @@ go build -tags "no_gcp no_azure no_alibaba no_huawei no_tencent no_volcengine" .
 解压后验证实际包内的程序，而非工作树旧程序：
 
 ```sh
-go run ./scripts/smoke --binary /absolute/path/extracted/cloudinquire --version 0.6.0 --commit FULL_RELEASE_COMMIT --os linux --arch amd64 --out verification-linux-amd64.json
+go run ./scripts/smoke --binary /absolute/path/extracted/cloudinquire --version 0.6.1 --commit FULL_RELEASE_COMMIT --os linux --arch amd64 --out verification-linux-amd64.json
 ```
 
 Windows 指定 exe、`--os windows --arch amd64` 或 `--arch arm64`，须在对应架构主机运行。Linux ARM64 若使用仿真，在 Linux amd64 主机添加 `--runner /absolute/path/qemu-aarch64-static --os linux --arch arm64`；结果必须标明仿真。检查不需要云账号。查询样例使用回环模拟接口。

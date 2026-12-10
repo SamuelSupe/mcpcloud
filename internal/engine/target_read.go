@@ -13,7 +13,8 @@ import (
 
 type targetResult struct {
 	hasPage          bool
-	moreRows         bool
+	inputTruncated   bool
+	limitTruncated   bool
 	target           Target
 	page             provider.Page
 	err              error
@@ -109,7 +110,8 @@ func (e *Engine) readTarget(ctx context.Context, queryID string, query dsl.Query
 	rowGoalReached := func() bool {
 		return !fullScan && len(combined.Rows) >= query.Limit
 	}
-	droppedRows := false
+	droppedForBudget := false
+	droppedForLimit := false
 	anyUnreadPages := false
 	budgetExhausted := false
 	for requestIndex, request := range requests {
@@ -149,7 +151,7 @@ func (e *Engine) readTarget(ctx context.Context, queryID string, query dsl.Query
 			combined.Requests += attempts
 			reqBudget.releaseClaim(reqClaim, reqClaim.total()-attempts)
 			if err != nil {
-				out.moreRows = out.moreRows || droppedRows || anyUnreadPages || reqHasNext
+				out.inputTruncated = out.inputTruncated || droppedForBudget || anyUnreadPages || reqHasNext
 				out.err = err
 				return out
 			}
@@ -158,7 +160,7 @@ func (e *Engine) readTarget(ctx context.Context, queryID string, query dsl.Query
 			scanAllowance := scanBudget.acquire(pageScanned)
 			combined.Scanned += scanAllowance
 			if pageScanned > scanAllowance {
-				droppedRows = true
+				droppedForBudget = true
 				budgetExhausted = true
 			}
 			reqHasNext = page.NextToken != ""
@@ -179,7 +181,7 @@ func (e *Engine) readTarget(ctx context.Context, queryID string, query dsl.Query
 						continue
 					}
 					if rowGoalReached() {
-						droppedRows = true
+						droppedForLimit = true
 						break
 					}
 					if out.matches(afterDetail, row) {
@@ -193,7 +195,7 @@ func (e *Engine) readTarget(ctx context.Context, queryID string, query dsl.Query
 				e.enrichPageRows(ctx, queryID, query, target, adapter, backupReader, backupOperation, resourcePosture, postureOperations, beforeDetail, afterDetail, usable, fullScan, reqBudget, scanBudget, &out, addIssue)
 			}
 
-			if droppedRows {
+			if droppedForBudget || droppedForLimit {
 				break
 			}
 			if (backupReader != nil || query.IncludePosture) && ctx.Err() != nil && page.NextToken != "" {
@@ -210,17 +212,24 @@ func (e *Engine) readTarget(ctx context.Context, queryID string, query dsl.Query
 		if budgetExhausted || reqBudget.available() <= 0 || scanBudget.available() <= 0 || rowGoalReached() {
 			if requestIndex+1 < len(requests) {
 				anyUnreadPages = true
-				if reqBudget.available() <= 0 || scanBudget.available() <= 0 {
+				if !rowGoalReached() && (reqBudget.available() <= 0 || scanBudget.available() <= 0) {
 					budgetExhausted = true
 				}
 			}
 			break
 		}
 	}
-	out.moreRows = out.moreRows || droppedRows || anyUnreadPages
-	if (query.IncludePosture || query.Source == model.SourceNetworkRules || query.Source == model.SourceStorageAccess || query.Source == model.SourceDatabasePosture || query.Source == model.SourceAuditPosture) && out.moreRows && (fullScan || len(combined.Rows) < query.Limit) && (budgetExhausted || reqBudget.available() <= 0 || scanBudget.available() <= 0) {
-		issue := &provider.Error{Code: "query_budget_exceeded", Operation: operation, Message: "scan stopped with more pages after reaching its execution budget"}
-		addIssue(toQueryError(target, issue))
+	moreRows := out.limitTruncated || droppedForBudget || droppedForLimit || anyUnreadPages
+	if rowGoalReached() {
+		if moreRows {
+			out.limitTruncated = true
+		}
+	} else if moreRows {
+		out.inputTruncated = true
+		if budgetExhausted || reqBudget.available() <= 0 || scanBudget.available() <= 0 {
+			issue := &provider.Error{Code: "query_budget_exceeded", Operation: operation, Message: "scan stopped with unread input after reaching its execution budget"}
+			addIssue(toQueryError(target, issue))
+		}
 	}
 	return out
 }
@@ -294,7 +303,7 @@ func (e *Engine) enrichPageRows(
 
 	for idx := 0; idx < len(candidates); {
 		if !fullScan && len(combined.Rows) >= query.Limit {
-			out.moreRows = true
+			out.limitTruncated = true
 			return
 		}
 		// Fast-path rows that do not require posture detail RPCs without consuming slots or budget.
@@ -394,7 +403,7 @@ func (e *Engine) enrichPageRows(
 					addIssue(*item.issue)
 				}
 				if !fullScan && len(combined.Rows) >= query.Limit {
-					out.moreRows = true
+					out.limitTruncated = true
 					continue
 				}
 				appendMatched(batch[i])
@@ -484,7 +493,7 @@ func (e *Engine) enrichPageRows(
 				addIssue(*item.issue)
 			}
 			if !fullScan && len(combined.Rows) >= query.Limit {
-				out.moreRows = true
+				out.limitTruncated = true
 				continue
 			}
 			appendMatched(batch[i])

@@ -15,6 +15,10 @@ v0.2.0 覆盖上述四种 64 位平台，386、ARMv7、macOS 暂未提供。amd6
 
 [GitHub 标准运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)提供 `windows-2025`、`windows-11-arm`、`ubuntu-24.04`、`ubuntu-24.04-arm`。公开仓库使用标准运行器免费。本工作流只用这些运行器，不启用 larger runner 或注入云凭证。
 
+## v0.6.1 程序包
+
+提供 Linux 和 Windows 的 amd64、arm64 四种七云发行包，每个包内含本版安装指南、更新说明和 CloudInquire 标志。校验清单覆盖安装包和验证附件。[下载 v0.6.1](https://github.com/SamuelSupe/cloudinquire/releases/tag/v0.6.1)
+
 ## v0.6.0 程序包
 
 CloudInquire 提供 Linux 和 Windows 的 amd64、arm64 四种七云发行包。包名和包内的可执行文件统一使用 `cloudinquire`。程序包、构建清单、运行验证证据和校验和见 [v0.6.0 GitHub Release](https://github.com/SamuelSupe/cloudinquire/releases/tag/v0.6.0)。

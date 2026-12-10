@@ -31,25 +31,32 @@ func (a *awsAdapter) describeInstance(ctx context.Context, request provider.Nati
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "invalid_parameter", Operation: spec.Operation, Message: err.Error()}
 	}
+	if request.RequestBudget == 1 {
+		return provider.Page{}, &provider.Error{Code: "query_budget_exceeded", Operation: spec.Operation, Message: "EC2 instance detail requires caller verification and one EC2 request"}
+	}
 	cfg, err := a.sdkConfig(ctx, region, spec.Operation)
 	if err != nil {
 		return provider.Page{}, shared.AttributeInstanceDetailError(err, spec.Operation)
 	}
+	_, stsReqs, err := a.verifyCallerAccount(ctx, cfg, account, spec.Operation)
+	if err != nil {
+		return provider.Page{Requests: stsReqs}, err
+	}
 	output, err := newAWSEC2DescribeClient(cfg).DescribeInstances(ctx, &ec2.DescribeInstancesInput{InstanceIds: []string{instanceID}})
 	if err != nil {
-		return provider.Page{}, shared.AttributeInstanceDetailError(classifyAWSError(err), spec.Operation)
+		return provider.Page{Requests: stsReqs + 1}, shared.AttributeInstanceDetailError(classifyAWSError(err), spec.Operation)
 	}
 	for _, reservation := range output.Reservations {
 		for _, instance := range reservation.Instances {
 			if awsbase.ToString(instance.InstanceId) == instanceID {
-				if owner := awsbase.ToString(reservation.OwnerId); owner != "" && owner != account {
-					return provider.Page{Requests: 1}, &provider.Error{Code: "scope_not_allowed", Operation: spec.Operation, Message: "EC2 returned an instance outside the configured account"}
+				if ownerErr := verifyAWSOwnerAccount(reservation.OwnerId, account, spec.Operation, "an instance"); ownerErr != nil {
+					return provider.Page{Requests: stsReqs + 1}, ownerErr
 				}
-				return provider.Page{Rows: []map[string]any{a.awsInstanceDetailRow(instance, region, account)}, Scanned: 1, Requests: 1}, nil
+				return provider.Page{Rows: []map[string]any{a.awsInstanceDetailRow(instance, region, account)}, Scanned: 1, Requests: stsReqs + 1}, nil
 			}
 		}
 	}
-	return provider.Page{Scanned: 0, Requests: 1}, &provider.Error{Code: "not_found", Operation: spec.Operation, Message: "EC2 instance was not returned"}
+	return provider.Page{Scanned: 0, Requests: stsReqs + 1}, &provider.Error{Code: "not_found", Operation: spec.Operation, Message: "EC2 instance was not returned"}
 }
 
 func (a *awsAdapter) awsInstanceDetailRow(instance types.Instance, region, account string) map[string]any {

@@ -112,39 +112,60 @@ func (a *awsAdapter) readDeepDetail(ctx context.Context, request provider.Native
 	if err != nil {
 		return provider.Page{}, err
 	}
+	if request.RequestBudget == 1 {
+		return provider.Page{}, &provider.Error{Code: "query_budget_exceeded", Operation: spec.Operation, Message: "detail read requires caller verification and one product request"}
+	}
 	cfg, err := a.sdkConfig(ctx, region, spec.Operation)
 	if err != nil {
 		return provider.Page{}, shared.AttributeInstanceDetailError(err, spec.Operation)
+	}
+	_, stsReqs, err := a.verifyCallerAccount(ctx, cfg, account, spec.Operation)
+	if err != nil {
+		return provider.Page{Requests: stsReqs}, err
 	}
 	switch spec.Domain {
 	case "database":
 		identifier, err := shared.NativeIdentifier(request.Params, "db_instance_identifier")
 		if err != nil {
-			return provider.Page{}, shared.DeepParameterError(spec.Operation, err)
+			return provider.Page{Requests: stsReqs}, shared.DeepParameterError(spec.Operation, err)
 		}
 		output, err := newAWSRDSDetailClient(cfg).DescribeDBInstances(ctx, &rds.DescribeDBInstancesInput{DBInstanceIdentifier: &identifier})
 		if err != nil {
-			return provider.Page{}, shared.AttributeInstanceDetailError(classifyAWSError(err), spec.Operation)
+			return provider.Page{Requests: stsReqs + 1}, shared.AttributeInstanceDetailError(classifyAWSError(err), spec.Operation)
 		}
 		for _, instance := range output.DBInstances {
 			if awsbase.ToString(instance.DBInstanceIdentifier) == identifier {
-				return shared.OneDeepDetailPage(a.awsRDSDetailRow(instance, region, account)), nil
+				if instance.DBInstanceArn != nil {
+					if arnErr := verifyAWSResourceARN(*instance.DBInstanceArn, "rds", region, account, spec.Operation, "an RDS instance"); arnErr != nil {
+						return provider.Page{Requests: stsReqs + 1}, arnErr
+					}
+				}
+				page := shared.OneDeepDetailPage(a.awsRDSDetailRow(instance, region, account))
+				page.Requests += stsReqs
+				return page, nil
 			}
 		}
 	case "kubernetes":
 		name, err := shared.NativeIdentifier(request.Params, "name")
 		if err != nil {
-			return provider.Page{}, shared.DeepParameterError(spec.Operation, err)
+			return provider.Page{Requests: stsReqs}, shared.DeepParameterError(spec.Operation, err)
 		}
 		output, err := newAWSEKSDetailClient(cfg).DescribeCluster(ctx, &eks.DescribeClusterInput{Name: &name})
 		if err != nil {
-			return provider.Page{}, shared.AttributeInstanceDetailError(classifyAWSError(err), spec.Operation)
+			return provider.Page{Requests: stsReqs + 1}, shared.AttributeInstanceDetailError(classifyAWSError(err), spec.Operation)
 		}
 		if output.Cluster != nil && awsbase.ToString(output.Cluster.Name) == name {
-			return shared.OneDeepDetailPage(a.awsEKSDetailRow(*output.Cluster, region, account)), nil
+			if output.Cluster.Arn != nil {
+				if arnErr := verifyAWSResourceARN(*output.Cluster.Arn, "eks", region, account, spec.Operation, "an EKS cluster"); arnErr != nil {
+					return provider.Page{Requests: stsReqs + 1}, arnErr
+				}
+			}
+			page := shared.OneDeepDetailPage(a.awsEKSDetailRow(*output.Cluster, region, account))
+			page.Requests += stsReqs
+			return page, nil
 		}
 	}
-	return provider.Page{Requests: 1}, shared.DeepNotFound(spec.Operation, spec.Kind)
+	return provider.Page{Requests: stsReqs + 1}, shared.DeepNotFound(spec.Operation, spec.Kind)
 }
 
 func (a *awsAdapter) awsRDSDetailRow(instance rdstypes.DBInstance, region, account string) map[string]any {

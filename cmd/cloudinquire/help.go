@@ -220,7 +220,12 @@ query and native-read write schema_version, command, request_id, status, and
 scope. Exit code 0 means status "ok". On "partial" or "failed", read
 error.code and error.retryable and expect exit code 1. A completed query
 keeps its rows, coverage, and per-target errors even on exit code 1. Check
-stats.truncated before using rows. stats.returned counts the rows in the result.
+stats.truncated before using rows: stats.input_truncated indicates incomplete
+input (such as query_budget_exceeded, upstream_result_limit, or a failed
+target) and yields status "partial" with coverage.incomplete or
+coverage.failed; stats.limit_truncated indicates output bounded by limit
+(which stays "ok" when all required input was scanned). stats.returned counts
+the rows in the result.
 If every target fails before returning a page, query returns no count. A successful
 empty inventory returns zero for an ungrouped count. An unencodable cloud
 result returns invalid_provider_response and the original request_id.

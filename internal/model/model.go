@@ -149,12 +149,14 @@ type Coverage struct {
 }
 
 type QueryStats struct {
-	Requests   int       `json:"requests"`
-	Scanned    int       `json:"scanned"`
-	Returned   int       `json:"returned"`
-	Truncated  bool      `json:"truncated"`
-	DurationMS int64     `json:"duration_ms"`
-	ObservedAt time.Time `json:"observed_at"`
+	Requests       int       `json:"requests"`
+	Scanned        int       `json:"scanned"`
+	Returned       int       `json:"returned"`
+	Truncated      bool      `json:"truncated"`
+	InputTruncated bool      `json:"input_truncated,omitempty"`
+	LimitTruncated bool      `json:"limit_truncated,omitempty"`
+	DurationMS     int64     `json:"duration_ms"`
+	ObservedAt     time.Time `json:"observed_at"`
 }
 
 type QueryResult struct {

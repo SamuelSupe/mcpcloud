@@ -69,11 +69,15 @@ func InstanceDetailOperations(cloud model.Provider) []provider.Operation {
 	if !ok {
 		return nil
 	}
-	return []provider.Operation{{
+	op := provider.Operation{
 		Name: spec.Operation, Provider: cloud, Service: spec.Service,
 		Description: spec.Description + "; returns allow-listed normalized metadata",
 		Parameters:  CloneNativeSchema(spec.Parameters),
-	}}
+	}
+	if cloud == model.ProviderAWS {
+		op.RequestsPerRead = 2
+	}
+	return []provider.Operation{op}
 }
 
 func InstanceDetailFor(cloud model.Provider, operation string) (InstanceDetailSpec, bool) {

@@ -54,6 +54,8 @@ Omitting `page_size` uses the smaller of 100 and the configured maximum.
 
 The result contains `query_id`, `status`, `columns`, `rows`, `coverage`, `errors`, `stats`, and an optional `next_cursor`. `status` is `ok`, `partial`, or `failed`. A partial result preserves successful rows and returns a safe per-target error with provider/profile/region, code, operation when known, and retryability.
 
+For DSL queries, `stats.input_truncated` means some required input was unavailable. Use any returned aggregates as subtotals and inspect `errors` and `coverage`. `stats.limit_truncated` means the DSL output limit was applied. Both flags can be true and are omitted when false. `stats.truncated` remains the logical OR of the two. If every target fails before returning a page, the status is `failed`.
+
 Both `cloud_query` and `cloud_native_read` emit the same JSON numbers in structured content and in their text fallback. Use a decimal-aware JSON decoder for billing amounts and retain integer precision for large counters.
 
 A repeated pagination cursor from a provider produces `invalid_provider_response`. The target counts as failed and the engine keeps rows from its earlier pages.
@@ -84,11 +86,11 @@ This no-credential tool returns the supported providers, sources (`resources`, `
 
 - `resource_posture` lists the per-resource detail fields, permissions, and native operations for `resources | include posture` and `iam | include posture`. Field paths are relative to `attributes`.
 - Registered specialized operations can expose `result_fields` and `permissions`. The schema also defines `evidence_states` used by field-level collectors.
-- `capability_matrix` describes compiled connectors by provider and source. Entries for supported `network_rules`, `storage_access`, `database_posture`, and `audit_posture` providers list `query_fields`, required DSL `permissions`, and related native operations. Supported database backup connectors advertise `backup_query_operation` and `backup_query_permissions` for `include backups`. Profile prerequisites are reported by `profile_capabilities`.
+- `capability_matrix` describes the seven-cloud product baseline by provider and source. In v0.6.1, custom builds using `no_<cloud>` tags still list excluded clouds here. Use `validate-config` to confirm the binary can load a profile and `operations` to discover registered reads. Entries for supported `network_rules`, `storage_access`, `database_posture`, and `audit_posture` providers list `query_fields`, required DSL `permissions`, and related native operations. Supported database backup connectors advertise `backup_query_operation` and `backup_query_permissions` for `include backups`. Profile prerequisites are reported by `profile_capabilities`.
 - `profile_capabilities`: capabilities for currently configured profiles. Each entry includes `profile` and can report `not_configured` or provider-specific notes for missing scopes/options such as exact regions, project scopes, or billing settings.
 - `operations`: deduplicated typed read operations registered by the currently configured profile adapters. With all seven adapters configured, this includes the 63 product-level operations, seven compute-instance detail operations, and 16 managed database/cache/Kubernetes/storage detail operations documented below, in addition to the base inventory operations. It is not a static promise for every provider; an operation must be present here before `cloud_native_read` can call it. The optional `source`, `provider`, and `kind` inputs filter capability views; `provider` filters the operation list.
 
-The result is the source of truth for the installed build and account configuration. Resource capabilities are marked `inventory` (metadata coverage, not comprehensive service coverage); metrics and costs are marked `available` or `not_configured` with an explanatory note. Neither the static baseline nor profile capabilities proves live credentials, permissions, service enablement, or data; inspect the notes and confirm with a narrow query.
+The profile capabilities and registered operations describe the profiles loaded by this process. Resource capabilities are marked `inventory` (metadata coverage, not comprehensive service coverage); metrics and costs are marked `available` or `not_configured` with an explanatory note. Neither the static baseline nor profile capabilities proves live credentials, permissions, service enablement, or data; inspect the notes and confirm with a narrow query.
 
 The DSL requires `include native` before a `native.*` path can be used in `fields`, `where`, `sort`, or `summarize`. The path must match the shared `native_fields` allow-list; unknown or deeper paths such as `native.password`, `native.unknown`, or `native.foo.bar` are rejected during parsing/validation. For each row, predicates and projections can see only the native keys listed for its provider in `native_fields`. This gate applies to DSL expressions and projections independently of the registered `cloud_native_read` operation schemas.
 
@@ -263,7 +265,7 @@ Tencent unified `resources` queries can opt into `options.resource_mode: direct`
 
 ### Azure and GCP backend and Kubernetes detail reads
 
-These operations are available in CloudInquire v0.6.0. Use `cloud_schema` to discover the schemas available to your configured profiles.
+These operations are available in CloudInquire v0.6.1. Use `cloud_schema` to discover the schemas available to your configured profiles.
 
 | Operation | Required parameters | Read scope |
 |---|---|---|

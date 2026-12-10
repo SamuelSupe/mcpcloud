@@ -4,7 +4,7 @@
 
 能够执行本机命令的 Agent 可直接运行 `cloudinquire help` 学习独立查询流程。内置帮助为英文，`cloudinquire help dsl` 提供查询示例，`cloudinquire help errors` 说明脚本如何处理 JSON、部分失败和退出码。
 
-v0.4.0 支持用统一 DSL 读取网络、存储、数据库和审计配置。先查看 `cloudinquire schema --source storage_access` 等对应来源的字段和权限。执行后先读取 `status`、`coverage`、`errors` 和 `stats.truncated`，再使用字段证据判定。
+v0.4.0 支持用统一 DSL 读取网络、存储、数据库和审计配置。先查看 `cloudinquire schema --source storage_access` 等对应来源的字段和权限。执行后先读取 `status`、`coverage`、`errors` 和 `stats.truncated`，再使用字段证据判定。v0.6.1 起，`stats.input_truncated=true` 表示输入不完整，已返回的汇总只能当作小计。只有 `stats.limit_truncated=true` 时，结果按 DSL 的 `limit` 限行。两个字段取值为假时省略。
 
 ## 输入与权限边界
 

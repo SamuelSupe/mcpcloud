@@ -64,6 +64,8 @@ func DeepDetailOperations(cloud model.Provider) []provider.Operation {
 			Parameters:  CloneNativeSchema(spec.Parameters),
 		}
 		switch spec.Operation {
+		case "aws.rds.describe_db_instance", "aws.eks.describe_cluster":
+			op.RequestsPerRead = 2
 		case "alibaba.cs.describe_cluster_detail":
 			op = OperationEvidence(op, "cs:DescribeClusterDetail", "attributes.related.control_plane_public_load_balancer_ids attributes.related.control_plane_private_load_balancer_ids attributes.related.control_plane_dns_vpc_ids attributes.posture.control_plane_internal_dns_enabled attributes.posture.public_endpoint_enabled attributes.posture.private_endpoint_enabled")
 		case "azure.containerservice.managed_clusters.get":

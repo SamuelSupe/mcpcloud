@@ -1,5 +1,11 @@
 # CloudInquire Changelog
 
+## [v0.6.1](docs/releases/v0.6.1.md) — 2026-12-10
+
+- 修复查询预算耗尽时仍可能把部分费用或指标汇总报告为成功的问题。新增 `stats.input_truncated` 和 `stats.limit_truncated`，分别标记输入缺失和输出限行。
+- AWS 区域直读核验凭证所属账号，并在适用的 EC2、RDS、EKS 等接口校验资源所有者或 ARN 的账号与区域。
+- 四个平台发行包加入 CloudInquire 标志与品牌素材说明，更新安装、权限和查询文档。
+
 ## [v0.6.0](docs/releases/v0.6.0.md) — 2026-12-10
 
 - MCPCloud 更名为 CloudInquire。更新 CLI、MCP 服务标识、默认配置目录、Go 模块路径、GitHub 仓库和发行包。

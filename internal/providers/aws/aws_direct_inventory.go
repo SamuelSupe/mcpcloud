@@ -8,6 +8,7 @@ import (
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	awsbase "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
@@ -28,13 +29,15 @@ func awsDirectOperations() []provider.Operation {
 		if name == "ec2.describe_addresses" {
 			description = "Read all regional EIP allocations directly from AWS. Unpaginated: page_size does not truncate results and cursor must be empty."
 		}
-		ops = append(ops, shared.Operation("aws."+name, model.ProviderAWS, service, description, map[string]any{}))
+		op := shared.Operation("aws."+name, model.ProviderAWS, service, description, map[string]any{})
+		op.RequestsPerRead = 2
+		ops = append(ops, op)
 	}
 	// These APIs deliberately require an exact resource identifier.  They do not
 	// accept arbitrary filters, endpoints, or provider actions.
 	bucketConfig := shared.Operation("aws.s3.get_bucket_configuration", model.ProviderAWS, "s3", "Read allow-listed bucket region, public-access, versioning, and lifecycle posture without listing objects or returning ACL principals.", shared.DetailParameters("bucket_name"))
 	bucketConfig.RequestsPerRead = 6
-	ops = append(ops,
+	detailOps := []provider.Operation{
 		shared.Operation("aws.elbv2.describe_listeners", model.ProviderAWS, "elbv2", "List listeners for one ALB/NLB using its exact ARN; returns only safe listener metadata.", shared.DetailParameters("load_balancer_arn")),
 		shared.Operation("aws.elbv2.describe_target_health", model.ProviderAWS, "elbv2", "Read backend health for one target group; target addresses and ports are intentionally omitted.", shared.DetailParameters("target_group_arn")),
 		bucketConfig,
@@ -42,7 +45,13 @@ func awsDirectOperations() []provider.Operation {
 		shared.Operation("aws.ecs.list_tasks", model.ProviderAWS, "ecs", "List task ARNs for one exact ECS cluster; no task overrides or environment values are returned.", shared.DetailParameters("cluster_arn")),
 		shared.Operation("aws.eks.list_nodegroups", model.ProviderAWS, "eks", "List nodegroup names for one exact EKS cluster.", shared.DetailParameters("cluster_name")),
 		shared.Operation("aws.eks.describe_nodegroup", model.ProviderAWS, "eks", "Read safe EKS nodegroup scaling and status metadata; no node IPs, labels, or kubeconfig.", shared.DetailParameters("cluster_name", "nodegroup_name")),
-	)
+	}
+	for i := range detailOps {
+		if detailOps[i].RequestsPerRead == 0 {
+			detailOps[i].RequestsPerRead = 2
+		}
+	}
+	ops = append(ops, detailOps...)
 	routes := shared.Operation("aws.ec2.describe_route_tables", model.ProviderAWS, "ec2", "List route tables, subnet associations and routes in one VPC", shared.DetailParameters("vpc_id"))
 	interfaces := shared.Operation("aws.ec2.describe_network_interfaces", model.ProviderAWS, "ec2", "List network interfaces, addresses and associations in one VPC", shared.DetailParameters("vpc_id"))
 	routes.RequestsPerRead, interfaces.RequestsPerRead = 2, 2
@@ -99,10 +108,7 @@ func (a *awsAdapter) readDirectInventory(ctx context.Context, req provider.Nativ
 	} else if limit < min || limit > max {
 		return fail(fmt.Sprintf("page size must be between %d and %d", min, max))
 	}
-	cfg, err := a.sdkConfig(ctx, region, op.Name)
-	if err != nil {
-		return provider.Page{}, shared.AttributeInstanceDetailError(err, op.Name)
-	}
+	var netCursor *shared.NetworkRuleCursor
 	if op.Name == "aws.ec2.describe_route_tables" || op.Name == "aws.ec2.describe_network_interfaces" {
 		vpc, err := shared.AwsDirectIdentifier(req, "vpc_id")
 		if err != nil || !strings.HasPrefix(vpc, "vpc-") {
@@ -113,34 +119,89 @@ func (a *awsAdapter) readDirectInventory(ctx context.Context, req provider.Nativ
 		if err != nil {
 			return provider.Page{}, err
 		}
-		if req.RequestBudget == 1 {
-			return provider.Page{}, &provider.Error{Code: "query_budget_exceeded", Operation: op.Name, Message: "network inventory requires caller verification and one EC2 request"}
-		}
-		_, stsReqs, err := a.verifyCallerAccount(ctx, cfg, account, op.Name)
-		if err != nil {
-			return provider.Page{Requests: stsReqs}, err
-		}
-		page, err := a.fetchDirectInventory(ctx, cfg, req, region, account, int32(limit))
-		page.Requests = stsReqs + 1
-		page.NextToken = cursor.Encode(page.NextToken)
-		return page, err
+		netCursor = &cursor
 	}
+	if err := validateAWSDirectInputARN(req, region, account); err != nil {
+		return provider.Page{}, err
+	}
+	minProductCalls := 1
 	if op.Name == "aws.s3.get_bucket_configuration" {
-		if req.RequestBudget > 0 && req.RequestBudget < 5 {
-			return provider.Page{}, &provider.Error{Code: "query_budget_exceeded", Operation: op.Name, Message: "bucket configuration requires verified account ownership and 5 S3 reads"}
-		}
-		_, stsReqs, err := a.verifyCallerAccount(ctx, cfg, account, op.Name)
-		if err != nil {
-			return provider.Page{Requests: stsReqs}, err
-		}
-		if req.RequestBudget > 0 && stsReqs+5 > req.RequestBudget {
-			return provider.Page{Requests: stsReqs}, &provider.Error{Code: "query_budget_exceeded", Operation: op.Name, Message: "bucket configuration exceeded remaining request budget"}
-		}
-		page, err := a.fetchDirectInventory(ctx, cfg, req, region, account, int32(limit))
-		page.Requests += stsReqs
-		return page, err
+		minProductCalls = 5
 	}
-	return a.fetchDirectInventory(ctx, cfg, req, region, account, int32(limit))
+	if req.RequestBudget > 0 && (req.RequestBudget < minProductCalls || req.RequestBudget == 1) {
+		message := "operation requires caller verification and product read request budget"
+		if op.Name == "aws.ec2.describe_route_tables" || op.Name == "aws.ec2.describe_network_interfaces" {
+			message = "network inventory requires caller verification and one EC2 request"
+		} else if op.Name == "aws.s3.get_bucket_configuration" {
+			message = "bucket configuration requires verified account ownership and 5 S3 reads"
+		}
+		return provider.Page{}, &provider.Error{Code: "query_budget_exceeded", Operation: op.Name, Message: message}
+	}
+	cfg, err := a.sdkConfig(ctx, region, op.Name)
+	if err != nil {
+		return provider.Page{}, shared.AttributeInstanceDetailError(err, op.Name)
+	}
+	_, stsReqs, err := a.verifyCallerAccount(ctx, cfg, account, op.Name)
+	if err != nil {
+		return provider.Page{Requests: stsReqs}, err
+	}
+	if req.RequestBudget > 0 && stsReqs+minProductCalls > req.RequestBudget {
+		return provider.Page{Requests: stsReqs}, &provider.Error{Code: "query_budget_exceeded", Operation: op.Name, Message: "operation exceeded remaining request budget"}
+	}
+	page, err := a.fetchDirectInventory(ctx, cfg, req, region, account, int32(limit))
+	page.Requests += stsReqs
+	if netCursor != nil {
+		page.NextToken = netCursor.Encode(page.NextToken)
+	}
+	return page, err
+}
+
+func validateAWSDirectInputARN(req provider.NativeRequest, region, account string) error {
+	switch req.Operation {
+	case "aws.elbv2.describe_listeners":
+		raw, err := shared.AwsDirectIdentifier(req, "load_balancer_arn")
+		if err != nil {
+			return err
+		}
+		return verifyAWSResourceARN(raw, "elasticloadbalancing", region, account, req.Operation, "a load balancer ARN")
+	case "aws.elbv2.describe_target_health":
+		raw, err := shared.AwsDirectIdentifier(req, "target_group_arn")
+		if err != nil {
+			return err
+		}
+		return verifyAWSResourceARN(raw, "elasticloadbalancing", region, account, req.Operation, "a target group ARN")
+	case "aws.ecs.list_services", "aws.ecs.list_tasks":
+		raw, err := shared.AwsDirectIdentifier(req, "cluster_arn")
+		if err != nil {
+			return err
+		}
+		return verifyAWSResourceARN(raw, "ecs", region, account, req.Operation, "an ECS cluster ARN")
+	default:
+		return nil
+	}
+}
+
+func verifyAWSOwnerAccount(owner *string, account, op, what string) error {
+	if awsbase.ToString(owner) != account {
+		return &provider.Error{
+			Code:      "scope_not_allowed",
+			Operation: op,
+			Message:   fmt.Sprintf("EC2 returned %s outside the configured account", what),
+		}
+	}
+	return nil
+}
+
+func verifyAWSResourceARN(rawARN, service, region, account, op, what string) error {
+	parsed, err := arn.Parse(rawARN)
+	if err != nil || parsed.Service != service || parsed.Region != region || parsed.AccountID != account {
+		return &provider.Error{
+			Code:      "scope_not_allowed",
+			Operation: op,
+			Message:   fmt.Sprintf("AWS returned %s outside the configured account or region", what),
+		}
+	}
+	return nil
 }
 
 func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Config, req provider.NativeRequest, region, account string, limit int32) (provider.Page, error) {
@@ -157,10 +218,13 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 	switch req.Operation {
 	case "aws.ec2.describe_instances":
 		var out *ec2.DescribeInstancesOutput
-		out, err = client.DescribeInstances(ctx, &ec2.DescribeInstancesInput{MaxResults: &limit, NextToken: token})
+		out, err = client.DescribeInstances(ctx, &ec2.DescribeInstancesInput{MaxResults: &limit, NextToken: token, Filters: []ec2types.Filter{{Name: awsbase.String("owner-id"), Values: []string{account}}}})
 		if err == nil {
 			page.NextToken = awsbase.ToString(out.NextToken)
 			for _, res := range out.Reservations {
+				if ownerErr := verifyAWSOwnerAccount(res.OwnerId, account, req.Operation, "an instance"); ownerErr != nil {
+					return provider.Page{Requests: 1}, ownerErr
+				}
 				for _, v := range res.Instances {
 					page.Rows = append(page.Rows, a.awsInstanceDetailRow(v, region, account))
 				}
@@ -183,10 +247,13 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 		}
 	case "aws.ec2.describe_vpcs":
 		var out *ec2.DescribeVpcsOutput
-		out, err = client.DescribeVpcs(ctx, &ec2.DescribeVpcsInput{MaxResults: &limit, NextToken: token})
+		out, err = client.DescribeVpcs(ctx, &ec2.DescribeVpcsInput{MaxResults: &limit, NextToken: token, Filters: []ec2types.Filter{{Name: awsbase.String("owner-id"), Values: []string{account}}}})
 		if err == nil {
 			page.NextToken = awsbase.ToString(out.NextToken)
 			for _, v := range out.Vpcs {
+				if ownerErr := verifyAWSOwnerAccount(v.OwnerId, account, req.Operation, "a VPC"); ownerErr != nil {
+					return provider.Page{Requests: 1}, ownerErr
+				}
 				r := row(awsbase.ToString(v.VpcId), "ec2", "AWS::EC2::VPC", "network", "vpc")
 				r["state"] = string(v.State)
 				r["attributes"] = map[string]any{"cidr_block": awsbase.ToString(v.CidrBlock), "is_default": awsbase.ToBool(v.IsDefault)}
@@ -195,10 +262,13 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 		}
 	case "aws.ec2.describe_subnets":
 		var out *ec2.DescribeSubnetsOutput
-		out, err = client.DescribeSubnets(ctx, &ec2.DescribeSubnetsInput{MaxResults: &limit, NextToken: token})
+		out, err = client.DescribeSubnets(ctx, &ec2.DescribeSubnetsInput{MaxResults: &limit, NextToken: token, Filters: []ec2types.Filter{{Name: awsbase.String("owner-id"), Values: []string{account}}}})
 		if err == nil {
 			page.NextToken = awsbase.ToString(out.NextToken)
 			for _, v := range out.Subnets {
+				if ownerErr := verifyAWSOwnerAccount(v.OwnerId, account, req.Operation, "a subnet"); ownerErr != nil {
+					return provider.Page{Requests: 1}, ownerErr
+				}
 				r := row(awsbase.ToString(v.SubnetId), "ec2", "AWS::EC2::Subnet", "network", "subnet")
 				r["state"] = string(v.State)
 				r["zone"] = awsbase.ToString(v.AvailabilityZone)
@@ -208,10 +278,13 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 		}
 	case "aws.ec2.describe_security_groups":
 		var out *ec2.DescribeSecurityGroupsOutput
-		out, err = client.DescribeSecurityGroups(ctx, &ec2.DescribeSecurityGroupsInput{MaxResults: &limit, NextToken: token})
+		out, err = client.DescribeSecurityGroups(ctx, &ec2.DescribeSecurityGroupsInput{MaxResults: &limit, NextToken: token, Filters: []ec2types.Filter{{Name: awsbase.String("owner-id"), Values: []string{account}}}})
 		if err == nil {
 			page.NextToken = awsbase.ToString(out.NextToken)
 			for _, v := range out.SecurityGroups {
+				if ownerErr := verifyAWSOwnerAccount(v.OwnerId, account, req.Operation, "a security group"); ownerErr != nil {
+					return provider.Page{Requests: 1}, ownerErr
+				}
 				r := row(awsbase.ToString(v.GroupId), "ec2", "AWS::EC2::SecurityGroup", "network", "security_group")
 				r["name"] = awsbase.ToString(v.GroupName)
 				r["attributes"] = map[string]any{"vpc_id": awsbase.ToString(v.VpcId)}
@@ -304,6 +377,11 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 		if err == nil {
 			page.NextToken = awsbase.ToString(out.Marker)
 			for _, v := range out.DBInstances {
+				if v.DBInstanceArn != nil {
+					if arnErr := verifyAWSResourceARN(*v.DBInstanceArn, "rds", region, account, req.Operation, "an RDS instance"); arnErr != nil {
+						return provider.Page{Requests: 1}, arnErr
+					}
+				}
 				page.Rows = append(page.Rows, a.awsRDSDetailRow(v, region, account))
 			}
 		}
@@ -343,6 +421,11 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 		out, e := eks.NewFromConfig(cfg).DescribeNodegroup(ctx, &eks.DescribeNodegroupInput{ClusterName: &cluster, NodegroupName: &name})
 		err = e
 		if err == nil && out.Nodegroup != nil {
+			if out.Nodegroup.NodegroupArn != nil {
+				if arnErr := verifyAWSResourceARN(*out.Nodegroup.NodegroupArn, "eks", region, account, req.Operation, "an EKS nodegroup"); arnErr != nil {
+					return provider.Page{Requests: 1}, arnErr
+				}
+			}
 			r := row(name, "eks", "AWS::EKS::Nodegroup", "kubernetes", "nodegroup")
 			r["state"] = string(out.Nodegroup.Status)
 			a := map[string]any{"cluster_name": cluster, "instance_types": out.Nodegroup.InstanceTypes, "capacity_type": string(out.Nodegroup.CapacityType)}
@@ -371,7 +454,11 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 		if err == nil {
 			page.NextToken = awsbase.ToString(out.NextMarker)
 			for _, v := range out.LoadBalancers {
-				r := row(awsbase.ToString(v.LoadBalancerArn), "elasticloadbalancingv2", "AWS::ElasticLoadBalancingV2::LoadBalancer", "network", "load_balancer")
+				lbARN := awsbase.ToString(v.LoadBalancerArn)
+				if arnErr := verifyAWSResourceARN(lbARN, "elasticloadbalancing", region, account, req.Operation, "a load balancer"); arnErr != nil {
+					return provider.Page{Requests: 1}, arnErr
+				}
+				r := row(lbARN, "elasticloadbalancingv2", "AWS::ElasticLoadBalancingV2::LoadBalancer", "network", "load_balancer")
 				r["name"] = awsbase.ToString(v.LoadBalancerName)
 				if v.State != nil {
 					r["state"] = string(v.State.Code)
@@ -386,19 +473,27 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 			}
 		}
 	case "aws.elbv2.describe_listeners":
-		arn, e := shared.AwsDirectIdentifier(req, "load_balancer_arn")
+		lbARN, e := shared.AwsDirectIdentifier(req, "load_balancer_arn")
 		if e != nil {
 			return provider.Page{}, e
 		}
+		if arnErr := verifyAWSResourceARN(lbARN, "elasticloadbalancing", region, account, req.Operation, "a load balancer ARN"); arnErr != nil {
+			return provider.Page{}, arnErr
+		}
 		var out *elasticloadbalancingv2.DescribeListenersOutput
-		out, err = elasticloadbalancingv2.NewFromConfig(cfg).DescribeListeners(ctx, &elasticloadbalancingv2.DescribeListenersInput{LoadBalancerArn: &arn, PageSize: &limit, Marker: token})
+		out, err = elasticloadbalancingv2.NewFromConfig(cfg).DescribeListeners(ctx, &elasticloadbalancingv2.DescribeListenersInput{LoadBalancerArn: &lbARN, PageSize: &limit, Marker: token})
 		if err == nil {
 			page.NextToken = awsbase.ToString(out.NextMarker)
 			for _, v := range out.Listeners {
 				id := awsbase.ToString(v.ListenerArn)
+				if id != "" {
+					if arnErr := verifyAWSResourceARN(id, "elasticloadbalancing", region, account, req.Operation, "a listener"); arnErr != nil {
+						return provider.Page{Requests: 1}, arnErr
+					}
+				}
 				r := row(id, "elasticloadbalancingv2", "AWS::ElasticLoadBalancingV2::Listener", "network", "listener")
 				r["state"] = string(v.Protocol)
-				r["attributes"] = map[string]any{"load_balancer_arn": arn, "port": awsbase.ToInt32(v.Port), "protocol": string(v.Protocol), "default_action_count": len(v.DefaultActions)}
+				r["attributes"] = map[string]any{"load_balancer_arn": lbARN, "port": awsbase.ToInt32(v.Port), "protocol": string(v.Protocol), "default_action_count": len(v.DefaultActions)}
 				page.Rows = append(page.Rows, r)
 			}
 		}
@@ -409,6 +504,9 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 			page.NextToken = awsbase.ToString(out.NextMarker)
 			for _, v := range out.TargetGroups {
 				id := awsbase.ToString(v.TargetGroupArn)
+				if arnErr := verifyAWSResourceARN(id, "elasticloadbalancing", region, account, req.Operation, "a target group"); arnErr != nil {
+					return provider.Page{Requests: 1}, arnErr
+				}
 				r := row(id, "elasticloadbalancingv2", "AWS::ElasticLoadBalancingV2::TargetGroup", "network", "target_group")
 				r["name"] = awsbase.ToString(v.TargetGroupName)
 				r["attributes"] = map[string]any{"protocol": string(v.Protocol), "port": awsbase.ToInt32(v.Port), "target_type": string(v.TargetType), "vpc_id": awsbase.ToString(v.VpcId), "health_check_enabled": awsbase.ToBool(v.HealthCheckEnabled), "health_check_protocol": string(v.HealthCheckProtocol)}
@@ -416,23 +514,26 @@ func (a *awsAdapter) fetchDirectInventory(ctx context.Context, cfg awsbase.Confi
 			}
 		}
 	case "aws.elbv2.describe_target_health":
-		arn, e := shared.AwsDirectIdentifier(req, "target_group_arn")
+		tgARN, e := shared.AwsDirectIdentifier(req, "target_group_arn")
 		if e != nil {
 			return provider.Page{}, e
 		}
+		if arnErr := verifyAWSResourceARN(tgARN, "elasticloadbalancing", region, account, req.Operation, "a target group ARN"); arnErr != nil {
+			return provider.Page{}, arnErr
+		}
 		var out *elasticloadbalancingv2.DescribeTargetHealthOutput
-		out, err = elasticloadbalancingv2.NewFromConfig(cfg).DescribeTargetHealth(ctx, &elasticloadbalancingv2.DescribeTargetHealthInput{TargetGroupArn: &arn})
+		out, err = elasticloadbalancingv2.NewFromConfig(cfg).DescribeTargetHealth(ctx, &elasticloadbalancingv2.DescribeTargetHealthInput{TargetGroupArn: &tgARN})
 		if err == nil {
 			for index, v := range out.TargetHealthDescriptions {
 				// IDs may be private IP addresses. Keep the stable ordinal scoped to the target group instead.
-				id := fmt.Sprintf("%s#%d", arn, index)
+				id := fmt.Sprintf("%s#%d", tgARN, index)
 				r := row(id, "elasticloadbalancingv2", "AWS::ElasticLoadBalancingV2::TargetHealth", "network", "target_health")
 				state, reason := "", ""
 				if v.TargetHealth != nil {
 					state, reason = string(v.TargetHealth.State), string(v.TargetHealth.Reason)
 				}
 				r["state"] = state
-				r["attributes"] = map[string]any{"target_group_arn": arn, "health_reason": reason}
+				r["attributes"] = map[string]any{"target_group_arn": tgARN, "health_reason": reason}
 				page.Rows = append(page.Rows, r)
 			}
 		}

@@ -1402,3 +1402,299 @@ func TestAggregateFiniteRangeAndIntermediateOverflow(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateBudgetExhaustionReportsPartialAndIncompleteCoverage(t *testing.T) {
+	newBillAdapter := func(twoCurrenciesOnPage1 bool) *queryRequestAdapter {
+		return &queryRequestAdapter{
+			profile:  "billing",
+			provider: model.ProviderAWS,
+			queryPage: func(req provider.QueryRequest) provider.Page {
+				if req.PageToken == "" {
+					rows := []map[string]any{{"currency": "USD", "amount": json.Number("100")}}
+					if twoCurrenciesOnPage1 {
+						rows = append(rows, map[string]any{"currency": "EUR", "amount": json.Number("50")})
+					}
+					return provider.Page{Rows: rows, Scanned: len(rows), NextToken: "p2"}
+				}
+				return provider.Page{
+					Rows:    []map[string]any{{"currency": "USD", "amount": json.Number("200")}},
+					Scanned: 1,
+				}
+			},
+		}
+	}
+
+	t.Run("incomplete input under request budget 1 reports partial", func(t *testing.T) {
+		limits := config.Default().Limits
+		limits.MaxProviderRequests = 1
+		e := newTestEngineWithLimits(t, limits, newBillAdapter(false))
+		q, err := e.Parse(`costs | range "2026-08-01" to "2026-08-08" | summarize sum(amount) by currency`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := e.QueryAll(t.Context(), q)
+		if err != nil {
+			t.Fatalf("QueryAll() error = %v", err)
+		}
+		if r.Status != "partial" || r.Coverage.Planned != 1 || r.Coverage.Succeeded != 0 || r.Coverage.Failed != 0 || r.Coverage.Incomplete != 1 {
+			t.Fatalf("status/coverage = %s/%+v, want partial with 1 incomplete target", r.Status, r.Coverage)
+		}
+		if len(r.Errors) != 1 || r.Errors[0].Code != "query_budget_exceeded" {
+			t.Fatalf("errors = %+v, want single query_budget_exceeded", r.Errors)
+		}
+		if !r.Stats.Truncated || !r.Stats.InputTruncated || r.Stats.LimitTruncated {
+			t.Fatalf("stats = %+v, want truncated=true input_truncated=true limit_truncated=false", r.Stats)
+		}
+		if len(r.Rows) != 1 || r.Rows[0]["currency"] != "USD" || r.Rows[0]["sum_amount"] != json.Number("100") {
+			t.Fatalf("rows = %#v, want partial sum 100 USD", r.Rows)
+		}
+	})
+
+	t.Run("complete input under request budget 2 reports ok", func(t *testing.T) {
+		limits := config.Default().Limits
+		limits.MaxProviderRequests = 2
+		e := newTestEngineWithLimits(t, limits, newBillAdapter(false))
+		q, err := e.Parse(`costs | range "2026-08-01" to "2026-08-08" | summarize sum(amount) by currency`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := e.QueryAll(t.Context(), q)
+		if err != nil {
+			t.Fatalf("QueryAll() error = %v", err)
+		}
+		if r.Status != "ok" || r.Coverage.Planned != 1 || r.Coverage.Succeeded != 1 || r.Coverage.Incomplete != 0 || len(r.Errors) != 0 {
+			t.Fatalf("status/coverage/errors = %s/%+v/%+v, want ok complete", r.Status, r.Coverage, r.Errors)
+		}
+		if r.Stats.Truncated || r.Stats.InputTruncated || r.Stats.LimitTruncated {
+			t.Fatalf("stats = %+v, want no truncation", r.Stats)
+		}
+		if len(r.Rows) != 1 || r.Rows[0]["currency"] != "USD" || r.Rows[0]["sum_amount"] != json.Number("300") {
+			t.Fatalf("rows = %#v, want complete sum 300 USD", r.Rows)
+		}
+	})
+
+	t.Run("complete aggregate clipped by limit stays ok with limit_truncated", func(t *testing.T) {
+		limits := config.Default().Limits
+		limits.MaxProviderRequests = 5
+		e := newTestEngineWithLimits(t, limits, newBillAdapter(true))
+		q, err := e.Parse(`costs | range "2026-08-01" to "2026-08-08" | summarize sum(amount) by currency | sort sum_amount desc | limit 1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := e.QueryAll(t.Context(), q)
+		if err != nil {
+			t.Fatalf("QueryAll() error = %v", err)
+		}
+		if r.Status != "ok" || r.Coverage.Succeeded != 1 || r.Coverage.Incomplete != 0 || len(r.Errors) != 0 {
+			t.Fatalf("status/coverage/errors = %s/%+v/%+v, want ok complete coverage", r.Status, r.Coverage, r.Errors)
+		}
+		if !r.Stats.Truncated || r.Stats.InputTruncated || !r.Stats.LimitTruncated {
+			t.Fatalf("stats = %+v, want truncated=true input_truncated=false limit_truncated=true", r.Stats)
+		}
+		if len(r.Rows) != 1 || r.Rows[0]["currency"] != "USD" || r.Rows[0]["sum_amount"] != json.Number("300") {
+			t.Fatalf("rows = %#v, want exact top currency 300 USD", r.Rows)
+		}
+	})
+
+	t.Run("incomplete aggregate also clipped by limit sets both truncation flags", func(t *testing.T) {
+		limits := config.Default().Limits
+		limits.MaxProviderRequests = 1
+		e := newTestEngineWithLimits(t, limits, newBillAdapter(true))
+		q, err := e.Parse(`costs | range "2026-08-01" to "2026-08-08" | summarize sum(amount) by currency | sort sum_amount desc | limit 1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := e.QueryAll(t.Context(), q)
+		if err != nil {
+			t.Fatalf("QueryAll() error = %v", err)
+		}
+		if r.Status != "partial" || r.Coverage.Incomplete != 1 || len(r.Errors) != 1 || r.Errors[0].Code != "query_budget_exceeded" {
+			t.Fatalf("status/coverage/errors = %s/%+v/%+v, want partial query_budget_exceeded", r.Status, r.Coverage, r.Errors)
+		}
+		if !r.Stats.Truncated || !r.Stats.InputTruncated || !r.Stats.LimitTruncated {
+			t.Fatalf("stats = %+v, want truncated=true input_truncated=true limit_truncated=true", r.Stats)
+		}
+	})
+}
+
+func TestBudgetExhaustionAcrossSourcesDistinguishesInputVsLimitTruncation(t *testing.T) {
+	t.Run("single page scan budget drop during costs aggregate", func(t *testing.T) {
+		a := &queryRequestAdapter{
+			profile:  "billing",
+			provider: model.ProviderAWS,
+			queryPage: func(provider.QueryRequest) provider.Page {
+				return provider.Page{
+					Rows: []map[string]any{
+						{"currency": "USD", "amount": json.Number("100")},
+						{"currency": "USD", "amount": json.Number("200")},
+					},
+					Scanned: 2,
+				}
+			},
+		}
+		limits := config.Default().Limits
+		limits.MaxScannedItems = 1
+		e := newTestEngineWithLimits(t, limits, a)
+		q, err := e.Parse(`costs | range "2026-08-01" to "2026-08-08" | summarize sum(amount) by currency`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := e.QueryAll(t.Context(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Status != "partial" || r.Coverage.Incomplete != 1 || len(r.Errors) != 1 || r.Errors[0].Code != "query_budget_exceeded" {
+			t.Fatalf("status/coverage/errors = %s/%+v/%+v", r.Status, r.Coverage, r.Errors)
+		}
+		if !r.Stats.Truncated || !r.Stats.InputTruncated || r.Stats.LimitTruncated {
+			t.Fatalf("stats = %+v, want input_truncated=true limit_truncated=false", r.Stats)
+		}
+	})
+
+	for _, tc := range []struct {
+		name           string
+		query          string
+		wantStatus     string
+		wantIncomplete int
+		wantCode       string
+		wantInputTrunc bool
+		wantLimitTrunc bool
+	}{
+		{
+			name:           "resources summarize hits request budget",
+			query:          `resources | summarize count()`,
+			wantStatus:     "partial",
+			wantIncomplete: 1,
+			wantCode:       "query_budget_exceeded",
+			wantInputTrunc: true,
+		},
+		{
+			name:           "resources sort hits request budget",
+			query:          `resources | sort id asc | limit 1`,
+			wantStatus:     "partial",
+			wantIncomplete: 1,
+			wantCode:       "query_budget_exceeded",
+			wantInputTrunc: true,
+		},
+		{
+			name:           "iam summarize hits request budget",
+			query:          `iam | summarize count()`,
+			wantStatus:     "partial",
+			wantIncomplete: 1,
+			wantCode:       "query_budget_exceeded",
+			wantInputTrunc: true,
+		},
+		{
+			name:           "resources limit met stays ok with limit_truncated",
+			query:          `resources | limit 1`,
+			wantStatus:     "ok",
+			wantLimitTrunc: true,
+		},
+		{
+			name:           "resources limit unmet hits request budget",
+			query:          `resources | limit 2`,
+			wantStatus:     "partial",
+			wantIncomplete: 1,
+			wantCode:       "query_budget_exceeded",
+			wantInputTrunc: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &queryRequestAdapter{
+				profile:  "test",
+				provider: model.ProviderAWS,
+				queryPage: func(provider.QueryRequest) provider.Page {
+					return provider.Page{Rows: []map[string]any{{"id": "r-1"}}, Scanned: 1, NextToken: "next"}
+				},
+			}
+			limits := config.Default().Limits
+			limits.MaxProviderRequests = 1
+			e := newTestEngineWithLimits(t, limits, a)
+			q, err := e.Parse(tc.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := e.QueryAll(t.Context(), q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Status != tc.wantStatus || r.Coverage.Incomplete != tc.wantIncomplete {
+				t.Fatalf("status/coverage = %s/%+v, want %s/incomplete=%d", r.Status, r.Coverage, tc.wantStatus, tc.wantIncomplete)
+			}
+			if tc.wantCode == "" {
+				if len(r.Errors) != 0 || r.Coverage.Succeeded != 1 {
+					t.Fatalf("errors/coverage = %+v/%+v, want clean success", r.Errors, r.Coverage)
+				}
+			} else if len(r.Errors) != 1 || r.Errors[0].Code != tc.wantCode {
+				t.Fatalf("errors = %+v, want %s", r.Errors, tc.wantCode)
+			}
+			if r.Stats.Truncated != (tc.wantInputTrunc || tc.wantLimitTrunc) ||
+				r.Stats.InputTruncated != tc.wantInputTrunc ||
+				r.Stats.LimitTruncated != tc.wantLimitTrunc {
+				t.Fatalf("stats = %+v, want input=%v limit=%v", r.Stats, tc.wantInputTrunc, tc.wantLimitTrunc)
+			}
+		})
+	}
+
+	t.Run("metrics multi-selector summarize hits request budget", func(t *testing.T) {
+		a := &queryRequestAdapter{
+			profile:  "aws-a",
+			provider: model.ProviderAWS,
+			queryPage: func(req provider.QueryRequest) provider.Page {
+				metric := ""
+				if len(req.Metrics) > 0 {
+					metric = req.Metrics[0]
+				}
+				return provider.Page{
+					Rows:    []map[string]any{{"metric": metric, "value": json.Number("10")}},
+					Scanned: 1,
+				}
+			},
+		}
+		limits := config.Default().Limits
+		limits.MaxProviderRequests = 1
+		e := newTestEngineWithLimits(t, limits, a)
+		q, err := e.Parse(`metrics | range "2026-01-01T00:00:00Z" to "2026-01-01T01:00:00Z" | where metric in ("AWS/EC2::CPUUtilization","AWS/EC2::NetworkIn") | summarize avg(value)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := e.QueryAll(t.Context(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Status != "partial" || r.Coverage.Incomplete != 1 || len(r.Errors) != 1 || r.Errors[0].Code != "query_budget_exceeded" {
+			t.Fatalf("status/coverage/errors = %s/%+v/%+v", r.Status, r.Coverage, r.Errors)
+		}
+		if !r.Stats.Truncated || !r.Stats.InputTruncated || r.Stats.LimitTruncated {
+			t.Fatalf("stats = %+v, want input_truncated=true limit_truncated=false", r.Stats)
+		}
+	})
+
+	t.Run("multi-target aggregate with one failed target marks input_truncated", func(t *testing.T) {
+		good := &engineAdapter{
+			profile:  "good",
+			provider: model.ProviderAWS,
+			rows:     []map[string]any{{"currency": "USD", "amount": json.Number("100")}},
+		}
+		bad := &engineAdapter{
+			profile:  "bad",
+			provider: model.ProviderAWS,
+			queryErr: &provider.Error{Code: "permission_denied", Message: "denied"},
+		}
+		e := newTestEngine(t, good, bad)
+		q, err := e.Parse(`costs | range "2026-08-01" to "2026-08-08" | summarize sum(amount) by currency`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := e.QueryAll(t.Context(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Status != "partial" || r.Coverage.Succeeded != 1 || r.Coverage.Failed != 1 {
+			t.Fatalf("status/coverage = %s/%+v", r.Status, r.Coverage)
+		}
+		if !r.Stats.Truncated || !r.Stats.InputTruncated || r.Stats.LimitTruncated {
+			t.Fatalf("stats = %+v, want input_truncated=true limit_truncated=false", r.Stats)
+		}
+	})
+}

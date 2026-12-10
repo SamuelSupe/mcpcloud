@@ -11,7 +11,7 @@ permissions:
 env:
   GOTOOLCHAIN: local
   GOFLAGS: -p=2
-  CLOUDINQUIRE_RELEASE_TAG: v0.6.0
+  CLOUDINQUIRE_RELEASE_TAG: v0.6.1
 
 jobs:
   build:

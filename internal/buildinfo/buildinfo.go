@@ -5,7 +5,7 @@ import "runtime"
 
 // Release builds set these values with -ldflags -X.
 var (
-	Version   = "0.6.0-dev"
+	Version   = "0.6.1-dev"
 	Commit    = "unknown"
 	BuildTime = "unknown"
 )
