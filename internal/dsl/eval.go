@@ -36,19 +36,19 @@ func ValueAt(row map[string]any, path string) (any, bool) {
 		}
 		rest = rest[end:]
 		for strings.HasPrefix(rest, "[") {
-			closeIdx := findBracketClose(rest)
-			if closeIdx < 3 {
+			key, tail, valid := bracketKey(rest)
+			if !valid {
 				return nil, false
 			}
 			m, ok = current.(map[string]any)
 			if !ok {
 				return nil, false
 			}
-			current, ok = m[rest[2:closeIdx-1]]
+			current, ok = m[key]
 			if !ok {
 				return nil, false
 			}
-			rest = rest[closeIdx+1:]
+			rest = tail
 		}
 		if rest == "" {
 			return current, true
@@ -71,11 +71,32 @@ func findBracketClose(s string) int {
 		return -1
 	}
 	for i := 2; i < len(s); i++ {
-		if s[i] == quote && i+1 < len(s) && s[i+1] == ']' {
-			return i + 1
+		if s[i] == '\\' {
+			i++
+		} else if s[i] == quote {
+			if i+1 < len(s) && s[i+1] == ']' {
+				return i + 1
+			}
+			return -1
 		}
 	}
 	return -1
+}
+
+func bracketKey(path string) (string, string, bool) {
+	end := findBracketClose(path)
+	if end < 3 {
+		return "", "", false
+	}
+	key := path[2 : end-1]
+	if strings.ContainsRune(key, '\\') {
+		var err error
+		key, err = unquoteDSLString(path[1:end], path[1])
+		if err != nil {
+			return "", "", false
+		}
+	}
+	return key, path[end+1:], true
 }
 
 func splitPath(path string) []string {
@@ -83,20 +104,20 @@ func splitPath(path string) []string {
 	for path != "" {
 		end := strings.IndexAny(path, ".[")
 		if end < 0 {
-			return append(parts, path)
+			end = len(path)
 		}
-		if end == 0 {
+		if end == 0 || strings.ContainsAny(path[:end], " \t\n\r()]\"'") {
 			return nil
 		}
 		parts = append(parts, path[:end])
 		path = path[end:]
 		for strings.HasPrefix(path, "[") {
-			end = findBracketClose(path)
-			if end < 3 {
+			key, tail, valid := bracketKey(path)
+			if !valid {
 				return nil
 			}
-			parts = append(parts, path[2:end-1])
-			path = path[end+1:]
+			parts = append(parts, key)
+			path = tail
 		}
 		if path == "" {
 			return parts

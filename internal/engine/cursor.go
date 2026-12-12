@@ -58,6 +58,9 @@ func (s *CursorStore) Put(state cursorState) string {
 	state.bytes = estimateRowsBytes(state.rows)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(state.rows) > s.maxRows || (s.maxBytes > 0 && state.bytes > s.maxBytes) {
+		return ""
+	}
 	s.pruneLocked()
 	for len(s.entries) > 0 && (len(s.entries) >= s.max || s.storedRows+len(state.rows) > s.maxRows || (s.maxBytes > 0 && s.storedBytes+state.bytes > s.maxBytes)) {
 		s.evictOldestLocked()
@@ -145,6 +148,14 @@ func estimateRowsBytes(rows []map[string]any) int {
 	return total
 }
 
+func estimateSliceBytes[T any](items []T, depth int) int {
+	n := 24
+	for _, item := range items {
+		n += estimateValueBytes(item, depth+1)
+	}
+	return n
+}
+
 func estimateValueBytes(v any, depth int) int {
 	if depth > 6 || v == nil {
 		return 16
@@ -162,12 +173,18 @@ func estimateValueBytes(v any, depth int) int {
 			n += 16 + len(item)
 		}
 		return n
-	case []any:
-		n := 24
-		for _, item := range x {
-			n += estimateValueBytes(item, depth+1)
+	case []map[string]any:
+		return estimateSliceBytes(x, depth)
+	case []map[string]string:
+		return estimateSliceBytes(x, depth)
+	case map[string]string:
+		n := 48
+		for key, value := range x {
+			n += 32 + len(key) + len(value)
 		}
 		return n
+	case []any:
+		return estimateSliceBytes(x, depth)
 	case map[string]any:
 		n := 48
 		for k, val := range x {

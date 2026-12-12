@@ -290,6 +290,42 @@ func TestServerRegistersReadOnlyToolsAndRejectsCloudQueryInputAmbiguity(t *testi
 	}
 }
 
+func TestCloudQueryCursorReturnsRemainingRowsOnce(t *testing.T) {
+	server, aws, _ := newMCPTestServer(t)
+	aws.rows = []map[string]any{{"id": "b"}, {"id": "a"}}
+	session, ctx := connectMCP(t, server)
+	query := func(args map[string]any) *mcp.CallToolResult {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "cloud_query", Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	first := decodeStructured[model.QueryResult](t, query(map[string]any{
+		"query": `resources | scope profile in ("aws-prod") | sort id asc`, "cursor": "  ", "page_size": 1,
+	}))
+	if first.NextCursor == "" || len(first.Rows) != 1 || first.Rows[0]["id"] != "a" || first.Stats.Returned != 1 {
+		t.Fatalf("initial page = %+v", first)
+	}
+	if !query(map[string]any{"cursor": first.NextCursor, "page_size": 2}).IsError {
+		t.Fatal("continuation changed the requested page size")
+	}
+	next := map[string]any{"cursor": first.NextCursor}
+	last := decodeStructured[model.QueryResult](t, query(next))
+	if last.QueryID != first.QueryID || last.NextCursor != "" || len(last.Rows) != 1 || last.Rows[0]["id"] != "b" || last.Stats.Returned != 1 {
+		t.Fatalf("final page = %+v", last)
+	}
+	if !query(next).IsError {
+		t.Fatal("a consumed cursor was accepted twice")
+	}
+	aws.mu.Lock()
+	defer aws.mu.Unlock()
+	if aws.queryCalls != 1 {
+		t.Fatalf("continuation re-read inventory, calls=%d", aws.queryCalls)
+	}
+}
+
 func TestCloudHelpRegistersSixthToolAndReturnsIndexWithoutProviderCalls(t *testing.T) {
 	server, aws, gcp := newMCPTestServer(t)
 	session, ctx := connectMCP(t, server)

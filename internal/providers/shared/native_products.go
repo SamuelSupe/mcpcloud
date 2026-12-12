@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"strings"
 )
 
 type NativeProductSpec struct {
@@ -16,70 +17,6 @@ type NativeProductSpec struct {
 }
 
 var NativeProductTypeOverrides = map[string]map[string]struct{}{
-	"aws.compute.list_instances": {
-		"AWS::EC2::Instance": {},
-		"ec2:instance":       {},
-	},
-	"aws.compute.list_disks": {
-		"AWS::EC2::Volume": {},
-		"ec2:volume":       {},
-	},
-	"aws.storage.list_buckets": {
-		"AWS::S3::Bucket": {},
-		"s3:bucket":       {},
-	},
-	"aws.network.list_resources": {
-		"AWS::EC2::EIP":                             {},
-		"AWS::EC2::NatGateway":                      {},
-		"AWS::EC2::NetworkInterface":                {},
-		"AWS::EC2::SecurityGroup":                   {},
-		"AWS::EC2::Subnet":                          {},
-		"AWS::EC2::VPC":                             {},
-		"AWS::ElasticLoadBalancing::LoadBalancer":   {},
-		"AWS::ElasticLoadBalancingV2::LoadBalancer": {},
-		"ec2:eip":                             {},
-		"ec2:nat-gateway":                     {},
-		"ec2:network-interface":               {},
-		"ec2:security-group":                  {},
-		"ec2:subnet":                          {},
-		"ec2:vpc":                             {},
-		"elasticloadbalancing:loadbalancer":   {},
-		"elasticloadbalancingv2:loadbalancer": {},
-	},
-	"aws.iam.list_resources": {
-		"AWS::IAM::Group":  {},
-		"AWS::IAM::Policy": {},
-		"AWS::IAM::Role":   {},
-		"AWS::IAM::User":   {},
-		"iam:group":        {},
-		"iam:policy":       {},
-		"iam:role":         {},
-		"iam:user":         {},
-	},
-	"aws.database.list_resources": {
-		"AWS::ElastiCache::CacheCluster":     {},
-		"AWS::ElastiCache::ReplicationGroup": {},
-		"AWS::RDS::DBCluster":                {},
-		"AWS::RDS::DBInstance":               {},
-		"elasticache:cache-cluster":          {},
-		"elasticache:replication-group":      {},
-		"rds:cluster":                        {},
-		"rds:db":                             {},
-	},
-	"aws.kubernetes.list_resources": {
-		"AWS::EKS::Cluster":   {},
-		"AWS::EKS::Nodegroup": {},
-		"eks:cluster":         {},
-		"eks:nodegroup":       {},
-	},
-	"aws.monitoring.list_alarms": {
-		"AWS::CloudWatch::Alarm": {},
-		"cloudwatch:alarm":       {},
-	},
-	"aws.logging.list_resources": {
-		"AWS::Logs::LogGroup": {},
-		"logs:log-group":      {},
-	},
 	"alibaba.compute.list_instances": {"ACS::ECS::Instance": {}},
 	"alibaba.compute.list_disks":     {"ACS::ECS::Disk": {}},
 	"alibaba.storage.list_buckets":   {"ACS::OSS::Bucket": {}},
@@ -125,8 +62,8 @@ var NativeProductCatalog = []NativeProductSpec{
 	{Suffix: "compute.list_instances", Domain: "compute", Kinds: []string{"instance"}, Source: model.SourceResources, Description: "compute instances"},
 	{Suffix: "compute.list_disks", Domain: "compute", Kinds: []string{"disk"}, Source: model.SourceResources, Description: "block storage disks"},
 	{Suffix: "storage.list_buckets", Domain: "storage", Kinds: []string{"bucket"}, Source: model.SourceResources, Description: "object storage buckets"},
-	{Suffix: "network.list_resources", Domain: "network", Kinds: []string{"network", "subnet", "security_group", "network_interface", "public_ip", "load_balancer"}, Source: model.SourceResources, Description: "VPCs, subnets, security groups, network interfaces, public IPs, and load balancers"},
-	{Suffix: "iam.list_resources", Domain: "iam", Kinds: []string{"user", "role", "service_account", "policy", "binding"}, Source: model.SourceIAM, Description: "cloud-native IAM users, roles, service accounts, policies, and bindings"},
+	{Suffix: "network.list_resources", Domain: "network", Kinds: []string{"network", "subnet", "security_group", "network_interface", "public_ip", "nat_gateway", "load_balancer"}, Source: model.SourceResources, Description: "VPCs, subnets, security groups, network interfaces, public IPs, NAT gateways, and load balancers"},
+	{Suffix: "iam.list_resources", Domain: "iam", Kinds: []string{"user", "group", "role", "service_account", "policy", "binding"}, Source: model.SourceIAM, Description: "cloud-native IAM users, groups where supported, roles, service accounts, policies, and bindings"},
 	{Suffix: "database.list_resources", Domain: "database", Kinds: []string{"database", "cache"}, Source: model.SourceResources, Description: "managed relational databases and Redis-like caches"},
 	{Suffix: "kubernetes.list_resources", Domain: "kubernetes", Kinds: []string{"cluster", "node_pool"}, Source: model.SourceResources, Description: "managed Kubernetes clusters and node pools"},
 	{Suffix: "monitoring.list_alarms", Domain: "monitoring", Kinds: []string{"alarm"}, Source: model.SourceResources, Description: "monitoring and alert-rule configuration"},
@@ -170,6 +107,42 @@ func ValidateNativeProductRequest(cloud model.Provider, operation string, params
 	return (provider.Operation{Name: operation, Parameters: NativeProductParameters(cloud)}).ValidateParams(params)
 }
 
+// NativeInventoryRegion resolves the filter for a global inventory endpoint.
+// Callers may still use its older region or location parameter.
+func NativeInventoryRegion(req provider.NativeRequest, param string) (string, error) {
+	value, err := NativeString(req.Params, param)
+	if err != nil || req.Region == "" || req.Region == "*" {
+		return value, err
+	}
+	if value != "" && value != req.Region {
+		return "", &provider.Error{Code: "invalid_parameter", Operation: req.Operation, Message: "params." + param + " conflicts with top-level region"}
+	}
+	return req.Region, nil
+}
+
+// NativeInventoryFilters maps the supported parameters to each Resource
+// Center's exact-match fields. The region key varies between cloud APIs.
+func NativeInventoryFilters(req provider.NativeRequest, regionKey string, fields map[string]string) (map[string][]string, error) {
+	region, err := NativeInventoryRegion(req, "region")
+	if err != nil {
+		return nil, err
+	}
+	filters := map[string][]string{}
+	if region != "" {
+		filters[regionKey] = []string{region}
+	}
+	for param, key := range fields {
+		value, err := NativeString(req.Params, param)
+		if err != nil {
+			return nil, err
+		}
+		if value != "" {
+			filters[key] = []string{value}
+		}
+	}
+	return filters, nil
+}
+
 func CompleteNativeProduct(page provider.Page, err error, spec NativeProductSpec, operation string) (provider.Page, error) {
 	if err != nil {
 		return page, AttributeNativeProductError(err, operation)
@@ -187,6 +160,12 @@ func CompleteNativeProduct(page provider.Page, err error, spec NativeProductSpec
 }
 
 func NativeProductTypeAllowed(row map[string]any, operation string) bool {
+	if strings.HasPrefix(operation, "aws.") {
+		native, _ := row["native"].(map[string]any)
+		nativeType, _ := native["resource_type"].(string)
+		_, _, product := awsInventoryType(nativeType)
+		return product == operation
+	}
 	allowed, ok := NativeProductTypeOverrides[operation]
 	if !ok {
 		return true

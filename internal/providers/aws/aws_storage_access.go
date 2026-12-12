@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"encoding/json"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
@@ -10,12 +11,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3control"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
-	"regexp"
 )
 
-var awsStorageBucketName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{2,254}$`)
+var awsStorageBucketName = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{2,254}$`)
 
-var awsStoragePointName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$`)
+var awsStoragePointName = lazyregexp.New(`^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$`)
 
 const awsBucketReadRequests = 6
 

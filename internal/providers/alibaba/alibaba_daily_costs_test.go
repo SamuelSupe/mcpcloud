@@ -95,6 +95,10 @@ func TestAlibabaDailyCostsBoundaries(t *testing.T) {
 	if c.Period != "2026-10-01" {
 		t.Fatal(c)
 	}
+	r.Data.TotalCount = 302
+	if _, err := a.alibabaDailyPage(r, []string{"123"}, day, end, shared.PeriodCursor{Page: 2, Total: 302}, 2); !shared.HasProviderErrorCode(err, "invalid_provider_response") {
+		t.Fatalf("accepted only one of two outstanding bill items: %v", err)
+	}
 	for _, mutate := range []func(*bssopenapi.QueryInstanceBillResponse){func(r *bssopenapi.QueryInstanceBillResponse) { r.Data.Items.Item[0].BillingDate = "" }, func(r *bssopenapi.QueryInstanceBillResponse) { r.Data.Items.Item[0].Currency = "" }, func(r *bssopenapi.QueryInstanceBillResponse) { r.Data.TotalCount = 50001 }, func(r *bssopenapi.QueryInstanceBillResponse) { r.Data.Items.Item = nil }} {
 		r := dailyResponse("2026-09-30")
 		mutate(r)

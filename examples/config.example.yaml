@@ -1,5 +1,7 @@
 # Secret-free cloudinquire configuration example.
 # Use provider-native shared profiles/workload identities outside this file.
+# Each services list below filters inventory. Include monitoring for metrics
+# and cost for billing if you want all rows from those domains.
 
 profiles:
   aws-prod:

@@ -75,7 +75,6 @@ func (a *huaweiAdapter) readCTSLTS(ctx context.Context, req provider.NativeReque
 		return fail(err)
 	}
 	httpConfig := huaweiHTTPConfig(ctx)
-	httpConfig.WithHttpRoundTripper(huaweiRDSRequestTransport{ctx})
 	base, err := lts.LtsClientBuilder().WithRegion(region).WithCredential(credential).WithHttpConfig(httpConfig).SafeBuild()
 	if err != nil {
 		return fail(huaweiScopedReadError(ctx, op.Name, "LTS", err))

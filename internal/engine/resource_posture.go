@@ -108,7 +108,7 @@ func (e *Engine) collectResourcePosture(ctx context.Context, adapter provider.Ad
 	observe := func(attempt int, page provider.Page, err error, started time.Time) {
 		e.recordAudit(ctx, AuditEvent{CorrelationID: queryID, Provider: target.Provider, Profile: target.Profile, Source: read.Spec.Source, Operation: read.Spec.Operation, Scope: target.Scope, Region: target.Region, Attempt: attempt}, page, err, started)
 	}
-	page, calls, err := e.readPageGuarded(ctx, target.Profile, target.Region, min(attemptBudget, budget), minRequests, func(remaining int) (provider.Page, error) {
+	page, calls, err := e.readPageGuarded(ctx, target.Profile, target.Region, read.Spec.Operation, min(attemptBudget, budget), minRequests, func(remaining int) (provider.Page, error) {
 		read.Request.RequestBudget = remaining
 		return adapter.NativeRead(ctx, read.Request)
 	}, observe)

@@ -115,6 +115,17 @@ func (b *targetBudget) acquire(want int) int {
 	return b.acquireClaim(want).total()
 }
 
+// finishScan returns unused page capacity and charges any extra records from
+// APIs with fixed or minimum page sizes against the remaining scan budget.
+func (b *targetBudget) finishScan(claim budgetClaim, scanned int) int {
+	scanned = max(0, scanned)
+	if scanned > claim.total() {
+		return claim.total() + b.acquire(scanned-claim.total())
+	}
+	b.releaseClaim(claim, claim.total()-scanned)
+	return scanned
+}
+
 // release returns unused claimed units back to the target's reservation up to its
 // initial fair share and returns any excess directly to the shared pool.
 func (b *targetBudget) release(unused int) {

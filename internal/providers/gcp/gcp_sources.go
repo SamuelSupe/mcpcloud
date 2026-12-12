@@ -11,8 +11,10 @@ import (
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -91,12 +93,17 @@ func (a *gcpAdapter) queryMetrics(ctx context.Context, scope string, req provide
 				} `json:"value"`
 			} `json:"points"`
 		} `json:"timeSeries"`
-		NextPageToken string `json:"nextPageToken"`
+		NextPageToken   string            `json:"nextPageToken"`
+		ExecutionErrors []json.RawMessage `json:"executionErrors"`
+		Unit            string            `json:"unit"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(&payload); err != nil {
 		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: gcpMetricsOperation, Message: err.Error()}
 	}
-	rows := make([]map[string]any, 0)
+	page := provider.Page{NextToken: payload.NextPageToken, Requests: 1}
+	if len(payload.ExecutionErrors) != 0 {
+		page.Incomplete = &provider.Error{Code: "incomplete_metrics", Operation: gcpMetricsOperation, Message: "Cloud Monitoring reported errors while reading time series"}
+	}
 	for _, series := range payload.TimeSeries {
 		dimensions := make(map[string]string, len(series.Metric.Labels)+len(series.Resource.Labels))
 		for name, value := range series.Metric.Labels {
@@ -106,13 +113,12 @@ func (a *gcpAdapter) queryMetrics(ctx context.Context, scope string, req provide
 			dimensions["resource."+name] = value
 		}
 		resourceID := gcpMetricResourceID(series.Resource.Labels)
+		page.Scanned += len(series.Points)
 		for _, point := range series.Points {
 			timestamp, err := time.Parse(time.RFC3339Nano, point.Interval.EndTime)
-			if err != nil {
-				continue
-			}
 			value, ok := gcpPointValue(point.Value.DoubleValue, point.Value.Int64Value)
-			if !ok {
+			if err != nil || !ok {
+				page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: gcpMetricsOperation, Message: "Cloud Monitoring returned an invalid timestamp or numeric point"}
 				continue
 			}
 			location := series.Resource.Labels["location"]
@@ -122,22 +128,24 @@ func (a *gcpAdapter) queryMetrics(ctx context.Context, scope string, req provide
 			if location == "" {
 				location = series.Resource.Labels["zone"]
 			}
-			row := shared.MetricRow(model.ProviderGCP, a.name, selector.Raw, "monitoring", resourceID, gcpRegionForLocation(location), scope, timestamp, value, "", dimensions)
+			row := shared.MetricRow(model.ProviderGCP, a.name, selector.Raw, "monitoring", resourceID, gcpRegionForLocation(location), scope, timestamp, value, payload.Unit, dimensions)
 			if gcpRegionForLocation(location) != location {
 				row["zone"] = location
 			}
 			native := row["native"].(map[string]any)
 			native["metric_type"] = series.Metric.Type
 			native["resource_type"] = series.Resource.Type
-			rows = append(rows, row)
+			page.Rows = append(page.Rows, row)
 		}
 	}
-	return provider.Page{Rows: rows, NextToken: payload.NextPageToken, Scanned: len(rows), Requests: 1}, nil
+	return shared.FinishMetricPage(page)
 }
 
 func gcpMetricFilter(selector shared.MetricSelector) (string, error) {
 	filter := `metric.type = "` + escapeGoogleFilter(selector.Parts[0]) + `"`
-	for name, value := range selector.Dimensions {
+	// Keep the request filter identical when using a continuation token.
+	for _, name := range slices.Sorted(maps.Keys(selector.Dimensions)) {
+		value := selector.Dimensions[name]
 		prefix, label, ok := strings.Cut(name, ".")
 		if !ok || label == "" || !validGCPIdentifier(label) {
 			return "", fmt.Errorf("GCP dimensions must use metric.<label> or resource.<label>")
@@ -158,12 +166,12 @@ func escapeGoogleFilter(value string) string {
 	return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value)
 }
 
-func gcpPointValue(doubleValue *float64, int64Value *string) (float64, bool) {
+func gcpPointValue(doubleValue *float64, int64Value *string) (any, bool) {
 	if doubleValue != nil {
 		return *doubleValue, true
 	}
 	if int64Value != nil {
-		value, err := strconv.ParseFloat(*int64Value, 64)
+		value, err := strconv.ParseInt(*int64Value, 10, 64)
 		return value, err == nil
 	}
 	return 0, false
@@ -186,6 +194,8 @@ type bigQueryCursor struct {
 	Location  string `json:"l,omitempty"`
 	PageToken string `json:"p,omitempty"`
 	Poll      int    `json:"poll,omitempty"`
+	RowsRead  uint64 `json:"rows,omitempty"`
+	TotalRows string `json:"total,omitempty"`
 }
 
 func encodeBigQueryCursor(cursor bigQueryCursor) string {
@@ -319,15 +329,38 @@ func (a *gcpAdapter) queryCosts(ctx context.Context, scope string, req provider.
 		}
 		return provider.Page{}, &provider.Error{Code: "gcp_api_error", Operation: gcpCostsOperation, Message: message}
 	}
-	next := ""
+	if (!payload.JobComplete || payload.PageToken != "") && !validGCPIdentifier(payload.JobReference.JobID) {
+		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: gcpCostsOperation, Message: "BigQuery omitted a valid continuation job ID"}
+	}
+	if cursor.JobID != "" && cursor.JobID != payload.JobReference.JobID {
+		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: gcpCostsOperation, Message: "BigQuery returned a different job"}
+	}
+	cursor.Query, cursor.JobID, cursor.Location = binding, payload.JobReference.JobID, payload.JobReference.Location
 	if !payload.JobComplete {
-		nextPoll := cursor.Poll + 1
-		if nextPoll > maxBigQueryPolls {
+		cursor.Poll++
+		if cursor.Poll > maxBigQueryPolls {
 			return provider.Page{}, &provider.Error{Code: "timeout", Operation: gcpCostsOperation, Message: "BigQuery cost query did not complete within poll limit", Retryable: true}
 		}
-		next = encodeBigQueryCursor(bigQueryCursor{Query: binding, JobID: payload.JobReference.JobID, Location: payload.JobReference.Location, PageToken: payload.PageToken, Poll: nextPoll})
-	} else if payload.PageToken != "" {
-		next = encodeBigQueryCursor(bigQueryCursor{Query: binding, JobID: payload.JobReference.JobID, Location: payload.JobReference.Location, PageToken: payload.PageToken})
+		return provider.Page{NextToken: encodeBigQueryCursor(cursor), Requests: requests}, nil
+	}
+	// totalRows describes the job's entire result, including earlier pages.
+	if cursor.TotalRows == "" {
+		cursor.TotalRows = payload.TotalRows
+	}
+	cursor.RowsRead += uint64(len(payload.Rows))
+	if cursor.TotalRows != "" {
+		total, err := strconv.ParseUint(cursor.TotalRows, 10, 64)
+		if err != nil || (payload.TotalRows != "" && payload.TotalRows != cursor.TotalRows) || cursor.RowsRead > total || (cursor.RowsRead < total) != (payload.PageToken != "") {
+			return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: gcpCostsOperation, Message: "BigQuery billing rows do not match the reported job total"}
+		}
+	}
+	next := ""
+	if payload.PageToken != "" {
+		if payload.PageToken == cursor.PageToken {
+			return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: gcpCostsOperation, Message: "BigQuery repeated the billing page token"}
+		}
+		cursor.PageToken, cursor.Poll = payload.PageToken, 0
+		next = encodeBigQueryCursor(cursor)
 	}
 	rows, err := a.bigQueryCostRows(payload)
 	if err != nil {
@@ -385,12 +418,11 @@ func (a *gcpAdapter) bigQueryCostRows(payload bigQueryResponse) ([]map[string]an
 			}
 			values[columns[i]] = fmt.Sprint(field.Value)
 		}
-		amount, err := shared.ParseAmount(values["amount"])
+		id := strings.Join([]string{values["date"], values["account"], values["service"], values["currency"]}, ":")
+		row, err := shared.CostRow(model.ProviderGCP, a.name, id, values["date"], values["account"], values["service"], "", values["amount"], values["currency"])
 		if err != nil {
 			return nil, &provider.Error{Code: "invalid_provider_response", Operation: gcpCostsOperation, Message: err.Error()}
 		}
-		id := strings.Join([]string{values["date"], values["account"], values["service"], values["currency"]}, ":")
-		row := shared.CostRow(model.ProviderGCP, a.name, id, values["date"], values["account"], values["service"], "", amount, values["currency"])
 		native := row["native"].(map[string]any)
 		native["billing_table"] = a.profile.Options["billing_table"]
 		rows = append(rows, row)

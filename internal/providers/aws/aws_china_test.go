@@ -6,10 +6,12 @@ import (
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"github.com/aws/aws-sdk-go-v2/service/resourceexplorer2/types"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAWSCostExplorerRegion(t *testing.T) {
@@ -28,6 +30,39 @@ func TestAWSCostExplorerRegion(t *testing.T) {
 				t.Fatalf("awsCostExplorerRegion(%v) = %q, want %q", tc.regions, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAWSCostGroupsRequireBillingDateAndAmount(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	end := time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC)
+	start := end.Add(-24 * time.Hour)
+	for _, tc := range []struct {
+		date, metric string
+		valid        bool
+	}{
+		{"2026-10-01", `{"Amount":"0.125","Unit":"USD"}`, true},
+		{"", `{"Amount":"0.125","Unit":"USD"}`, false},
+		{"2026-10-01", `{"Unit":"USD"}`, false},
+		{"2026-10-01", `{"Amount":"0.125"}`, false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+			_, _ = w.Write([]byte(`{"ResultsByTime":[{"TimePeriod":{"Start":"` + tc.date + `"},"Groups":[{"Keys":["Compute","123456789012"],"Metrics":{"UnblendedCost":` + tc.metric + `}}]}]}`))
+		}))
+		t.Setenv("AWS_ENDPOINT_URL_COST_EXPLORER", server.URL)
+		a := &awsAdapter{name: "costs", profile: shared.EnvCredentialProfile(nil)}
+		page, err := a.queryCosts(t.Context(), provider.QueryRequest{Start: &start, End: &end})
+		server.Close()
+		if tc.valid {
+			if err != nil || len(page.Rows) != 1 || page.Rows[0]["date"] != tc.date {
+				t.Fatalf("valid cost: %+v, %v", page, err)
+			}
+		} else if !shared.HasProviderErrorCode(err, "invalid_provider_response") || len(page.Rows) != 0 {
+			t.Errorf("incomplete cost group %+v produced %d rows, err=%v", tc, len(page.Rows), err)
+		}
 	}
 }
 
@@ -67,6 +102,50 @@ func TestAWSNativeProductTypeBoundaries(t *testing.T) {
 	}
 }
 
+func TestAWSResourceExplorerProductClassification(t *testing.T) {
+	a := &awsAdapter{name: "aws-test"}
+	for _, tc := range []struct{ service, native, kind, product string }{
+		{"ec2", "ec2:security-group", "security_group", "network.list_resources"},
+		{"ec2", "ec2:elastic-ip", "public_ip", "network.list_resources"},
+		{"ec2", "ec2:natgateway", "nat_gateway", "network.list_resources"},
+		{"ec2", "AWS::EC2::NatGateway", "nat_gateway", "network.list_resources"},
+		{"ec2", "ec2:network-interface", "network_interface", "network.list_resources"},
+		{"elasticloadbalancing", "elasticloadbalancing:loadbalancer/app", "load_balancer", "network.list_resources"},
+		{"elasticache", "elasticache:replicationgroup", "cache", "database.list_resources"},
+		{"elasticache", "elasticache:cluster", "cache", "database.list_resources"},
+		{"iam", "AWS::IAM::ManagedPolicy", "policy", "iam.list_resources"},
+		{"iam", "AWS::IAM::Group", "group", "iam.list_resources"},
+		{"iam", "iam:group", "group", "iam.list_resources"},
+		{"iam", "iam:user", "user", "iam.list_resources"},
+		{"ec2", "ec2:fleet", "resource", ""},
+		{"eks", "eks:deployment", "resource", ""},
+		{"rds", "rds:snapshot", "resource", ""},
+		{"cloudformation", "AWS::CloudFormation::Stack", "resource", ""},
+		{"autoscaling", "autoscaling:autoScalingGroup", "resource", ""},
+	} {
+		resource := types.Resource{Service: &tc.service, ResourceType: &tc.native}
+		if tc.native == "ec2:security-group" {
+			resource.CfnResourceType = new(string)
+		}
+		if strings.HasPrefix(tc.native, "AWS::") {
+			resource.CfnResourceType, resource.ResourceType = &tc.native, nil
+		}
+		row := a.awsRow(resource, shared.StableObservedTime)
+		if row["kind"] != tc.kind {
+			t.Errorf("%s normalized to %s/%s, want %s", tc.native, row["domain"], row["kind"], tc.kind)
+		}
+		if tc.product == "" {
+			continue
+		}
+		op := "aws." + tc.product
+		spec, _ := shared.NativeProductFor(model.ProviderAWS, op)
+		page, err := shared.CompleteNativeProduct(provider.Page{Rows: []map[string]any{row}}, nil, spec, op)
+		if err != nil || len(page.Rows) != 1 {
+			t.Errorf("%s lost from %s, err=%v", tc.native, op, err)
+		}
+	}
+}
+
 func TestAWSMetricUnits(t *testing.T) {
 	for _, tc := range []struct {
 		namespace string
@@ -76,6 +155,7 @@ func TestAWSMetricUnits(t *testing.T) {
 		{namespace: "AWS/EC2", metric: "CPUUtilization", want: "%"},
 		{namespace: "AWS/EC2", metric: "NetworkIn", want: "Bytes"},
 		{namespace: "AWS/RDS", metric: "ReadIOPS", want: "Count/Second"},
+		{namespace: "AWS/RDS", metric: "DiskQueueDepth", want: "Count"},
 		{namespace: "Custom/App", metric: "CPUUtilization", want: ""},
 	} {
 		if got := awsMetricUnit(tc.namespace, tc.metric); got != tc.want {

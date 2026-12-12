@@ -19,7 +19,6 @@ func huaweiKeyManager(ctx context.Context, target shared.GroupRuleTarget, creden
 		return "", 0, &provider.Error{Code: "capability_unavailable", Operation: target.Op, Message: "Huawei KMS is unavailable in the selected region"}
 	}
 	cfg := huaweiHTTPConfig(ctx)
-	cfg.WithHttpRoundTripper(huaweiRDSRequestTransport{ctx})
 	client, err := hwkms.KmsClientBuilder().WithRegion(region).WithCredential(credentials).WithHttpConfig(cfg).SafeBuild()
 	if err != nil {
 		return "", 0, huaweiScopedReadError(ctx, target.Op, "KMS key", err)

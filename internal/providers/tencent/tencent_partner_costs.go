@@ -137,11 +137,10 @@ func (a *tencentAdapter) partnerCostPage(body []byte, c tencentPartnerCostCursor
 				return bad()
 			}
 			seen[id] = true
-			amount, err := shared.ParseAmount(p.Cost)
+			row, err := shared.CostRow(model.ProviderTencent, a.name, id, p.Period, c.Account, d.Code, "", p.Cost, c.Currency)
 			if err != nil {
 				return bad()
 			}
-			row := shared.CostRow(model.ProviderTencent, a.name, id, p.Period, c.Account, d.Code, "", amount, c.Currency)
 			row["native"].(map[string]any)["billing_source"] = "intl_partner_customer"
 			native := row["native"].(map[string]any)
 			native["amount_decimal"] = p.Cost

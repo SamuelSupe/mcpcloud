@@ -6,11 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"sort"
 
 	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -38,7 +38,7 @@ func CodexClientConfig(binary, configPath, name string, extraEnv []string) ([]by
 	return append([]byte("[mcp_servers."+name+"]\n"), fields...), nil
 }
 
-var environmentNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,255}$`)
+var environmentNamePattern = lazyregexp.New(`^[A-Za-z_][A-Za-z0-9_]{0,255}$`)
 
 func codexEnvironment(cfg config.Config, extra []string) ([]string, error) {
 	names := append([]string(nil), extra...)

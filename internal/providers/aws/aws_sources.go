@@ -88,14 +88,35 @@ func (a *awsAdapter) queryMetrics(ctx context.Context, req provider.QueryRequest
 	if err != nil {
 		return provider.Page{}, awsSourceError(awsMetricsOperation, err)
 	}
-	var rows []map[string]any
+	return a.metricPage(output, selectors, region, account)
+}
+
+func (a *awsAdapter) metricPage(output *cloudwatch.GetMetricDataOutput, selectors map[string]shared.MetricSelector, region, account string) (provider.Page, error) {
+	page := provider.Page{NextToken: awsbase.ToString(output.NextToken), Requests: 1}
 	for _, result := range output.MetricDataResults {
-		if result.Id == nil {
+		page.Scanned += max(len(result.Timestamps), len(result.Values))
+		selector, ok := selectors[awsbase.ToString(result.Id)]
+		if !ok {
+			page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: awsMetricsOperation, Message: "CloudWatch returned an unknown metric query ID"}
 			continue
 		}
-		selector, ok := selectors[*result.Id]
-		if !ok {
+		switch result.StatusCode {
+		case "", cloudwatchtypes.StatusCodeComplete:
+		case cloudwatchtypes.StatusCodePartialData:
+			if page.NextToken == "" {
+				page.Incomplete = &provider.Error{Code: "incomplete_metrics", Operation: awsMetricsOperation, Message: "CloudWatch returned partial data without a continuation"}
+			}
+		case cloudwatchtypes.StatusCodeForbidden:
+			page.Incomplete = &provider.Error{Code: "permission_denied", Operation: awsMetricsOperation, Message: "CloudWatch denied the requested metric read"}
 			continue
+		case cloudwatchtypes.StatusCodeInternalError:
+			page.Incomplete = &provider.Error{Code: "aws_api_error", Operation: awsMetricsOperation, Message: "CloudWatch could not complete the metric query", Retryable: true}
+		default:
+			page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: awsMetricsOperation, Message: "CloudWatch returned an unknown metric status"}
+			continue
+		}
+		if len(result.Timestamps) != len(result.Values) {
+			page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: awsMetricsOperation, Message: "CloudWatch returned mismatched timestamps and values"}
 		}
 		for i := 0; i < len(result.Timestamps) && i < len(result.Values); i++ {
 			resourceID := shared.FirstDimension(selector.Dimensions)
@@ -104,21 +125,20 @@ func (a *awsAdapter) queryMetrics(ctx context.Context, req provider.QueryRequest
 			native["namespace"] = selector.Parts[0]
 			native["metric_name"] = selector.Parts[1]
 			native["statistic"] = "Average"
-			rows = append(rows, row)
+			page.Rows = append(page.Rows, row)
 		}
 	}
-	next := ""
-	if output.NextToken != nil {
-		next = *output.NextToken
-	}
-	return provider.Page{Rows: rows, NextToken: next, Scanned: len(rows), Requests: 1}, nil
+	return shared.FinishMetricPage(page)
 }
 
 func awsMetricUnit(namespace, metric string) string {
+	if namespace == "AWS/RDS" && metric == "DiskQueueDepth" {
+		return "Count"
+	}
 	switch namespace {
 	case "AWS/EC2", "AWS/RDS", "AWS/ElastiCache", "ContainerInsights":
 		switch metric {
-		case "CPUUtilization", "DatabaseConnectionsUsage", "DiskQueueDepth", "FreeableMemoryPercent", "MemoryUtilization", "StorageSpaceUtilization":
+		case "CPUUtilization", "DatabaseConnectionsUsage", "FreeableMemoryPercent", "MemoryUtilization", "StorageSpaceUtilization":
 			return "%"
 		case "FreeableMemory", "FreeStorageSpace", "NetworkIn", "NetworkOut", "DiskReadBytes", "DiskWriteBytes":
 			return "Bytes"
@@ -179,14 +199,13 @@ func (a *awsAdapter) queryCosts(ctx context.Context, req provider.QueryRequest) 
 			}
 			value, ok := group.Metrics["UnblendedCost"]
 			if !ok || value.Amount == nil || value.Unit == nil {
-				continue
+				return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: awsCostsOperation, Message: "Cost Explorer omitted a group's amount or currency"}
 			}
-			amount, err := shared.ParseAmount(*value.Amount)
+			id := strings.Join([]string{date, account, service}, ":")
+			row, err := shared.CostRow(model.ProviderAWS, a.name, id, date, account, service, "", *value.Amount, *value.Unit)
 			if err != nil {
 				return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: awsCostsOperation, Message: err.Error()}
 			}
-			id := strings.Join([]string{date, account, service}, ":")
-			row := shared.CostRow(model.ProviderAWS, a.name, id, date, account, service, "", amount, *value.Unit)
 			native := row["native"].(map[string]any)
 			native["metric"] = "UnblendedCost"
 			native["granularity"] = string(granularity)

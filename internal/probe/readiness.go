@@ -75,8 +75,8 @@ func (c *Coordinator) Current(ctx context.Context) (Report, error) {
 			}
 		}()
 		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
+		defer cancel()
 		report, err := c.runner.Run(probeCtx, c.runner.Profiles())
-		cancel()
 
 		c.mu.Lock()
 		c.cached = report

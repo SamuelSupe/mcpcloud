@@ -6,6 +6,7 @@ import (
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
+	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"testing"
 )
 
@@ -89,6 +90,18 @@ func TestTencentInventoryScopesAndFailure(t *testing.T) {
 	a.profile.Options["resource_view_id"] = "view"
 	if _, err := a.queryDirectResourcesWithReader(context.Background(), req, deniedReader); err == nil {
 		t.Fatal("view bypass accepted")
+	}
+}
+
+func TestTencentIndexedNetworkKindsMatchDirectInventory(t *testing.T) {
+	const operation = "tencent.network.list_resources"
+	spec, _ := shared.NativeProductFor(model.ProviderTencent, operation)
+	for native, kind := range map[string]string{"QCS::VPC::Address": "public_ip", "QCS::VPC::NatGateway": "nat_gateway"} {
+		row := shared.BaseRow(model.ProviderTencent, "test", "vpc-1", "", tencentService(native), native, "ap-jakarta", "123", shared.StableObservedTime)
+		page, err := shared.CompleteNativeProduct(provider.Page{Rows: []map[string]any{row}}, nil, spec, operation)
+		if err != nil || len(page.Rows) != 1 || row["kind"] != kind {
+			t.Errorf("%s returned %d rows with kind %v, want %s, err=%v", native, len(page.Rows), row["kind"], kind, err)
+		}
 	}
 }
 

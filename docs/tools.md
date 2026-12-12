@@ -66,7 +66,7 @@ For a subsequent page, send the opaque cursor according to the running tool sche
 {"cursor":"<short-lived-server-token>"}
 ```
 
-The cursor is single-use, bounded by TTL, and held in process memory. It becomes invalid after expiry or process restart. It is not a provider token and must not be treated as one.
+The cursor is single-use, bounded by TTL, and held in process memory. It becomes invalid after expiry or process restart. If the remaining result exceeds the [cursor storage budget](dsl.md#bounds-and-pagination), the initial call returns a tool error. Project fewer columns or lower the DSL limit and retry. Keep native provider cursors separate from `cloud_query` cursors.
 
 ## `cloud_explain`
 
@@ -78,7 +78,7 @@ The cursor is single-use, bounded by TTL, and held in process memory. It becomes
 }
 ```
 
-The result identifies `source`, target `profiles`, concrete `targets` (profile/provider/optional scope/region), the filter, requested fields, limit, capabilities, and any `capability_errors`. `pushdown` and `residual` identify source/provider target planning versus local stages when present. Region semantics are source-specific: Azure subscription metrics require an exact region and pass it as the provider `region` parameter; GCP IAM/metrics do not fan out by region; and all costs use one global/account/project-level call per expanded target, with explicit DSL region constraints applied to normalized rows locally. Filter expressions are residual and evaluated after normalization.
+The result identifies `source`, target `profiles`, concrete `targets` (profile/provider/optional scope/region), the filter, requested fields, limit, capabilities, and any `capability_errors`. `pushdown` and `residual` identify source/provider target planning versus local stages when present. Region semantics are source-specific: Azure subscription metrics require an exact region and pass it as the provider `region` parameter; GCP IAM/metrics do not fan out by region; and all costs use one potentially paginated billing query per expanded target, with explicit DSL region constraints applied to normalized rows locally. Filter expressions are residual and evaluated after normalization.
 
 ## `cloud_schema`
 
@@ -86,7 +86,7 @@ This no-credential tool returns the supported providers, sources (`resources`, `
 
 - `resource_posture` lists the per-resource detail fields, permissions, and native operations for `resources | include posture` and `iam | include posture`. Field paths are relative to `attributes`.
 - Registered specialized operations can expose `result_fields` and `permissions`. The schema also defines `evidence_states` used by field-level collectors.
-- `capability_matrix` describes the seven-cloud product baseline by provider and source. In v0.6.1, custom builds using `no_<cloud>` tags still list excluded clouds here. Use `validate-config` to confirm the binary can load a profile and `operations` to discover registered reads. Entries for supported `network_rules`, `storage_access`, `database_posture`, and `audit_posture` providers list `query_fields`, required DSL `permissions`, and related native operations. Supported database backup connectors advertise `backup_query_operation` and `backup_query_permissions` for `include backups`. Profile prerequisites are reported by `profile_capabilities`.
+- `capability_matrix` describes the seven-cloud product baseline by provider and source. In v0.6.2, custom builds using `no_<cloud>` tags still list excluded clouds here. Use `validate-config` to confirm the binary can load a profile and `operations` to discover registered reads. Entries for supported `network_rules`, `storage_access`, `database_posture`, and `audit_posture` providers list `query_fields`, required DSL `permissions`, and related native operations. Supported database backup connectors advertise `backup_query_operation` and `backup_query_permissions` for `include backups`. Profile prerequisites are reported by `profile_capabilities`.
 - `profile_capabilities`: capabilities for currently configured profiles. Each entry includes `profile` and can report `not_configured` or provider-specific notes for missing scopes/options such as exact regions, project scopes, or billing settings.
 - `operations`: deduplicated typed read operations registered by the currently configured profile adapters. With all seven adapters configured, this includes the 63 product-level operations, seven compute-instance detail operations, and 16 managed database/cache/Kubernetes/storage detail operations documented below, in addition to the base inventory operations. It is not a static promise for every provider; an operation must be present here before `cloud_native_read` can call it. The optional `source`, `provider`, and `kind` inputs filter capability views; `provider` filters the operation list.
 
@@ -114,7 +114,9 @@ Use this only when a normalized DSL field is insufficient and `cloud_schema` lis
 
 The operation name and parameter shape are selected from the registry. Arbitrary URLs, HTTP methods, API action names, SDK method names, provider-native query strings, and write operations are rejected before a provider call. The 63 product-level operation names and their exact `params` schemas are:
 
-Volcengine inventory operations apply an exact top-level `region` as a Resource Center filter. Resource Center rejects `ProjectName` and `Service` as API filter keys, so `params.project_name` and the internal product service selector are applied to each normalized provider page; callers must continue the returned cursor to prove a complete project result. The legacy `params.region` filter remains supported; when both regions differ, the request is rejected before any provider call.
+An exact top-level `region` filters native resource inventory, including the shared product lists. Alibaba, Huawei, Tencent and Volcengine also accept `params.region`. Azure Resource Graph accepts `params.location` and keeps its IAM inventory global unless a location is explicitly supplied in `params`. Conflicting exact regions on a regional inventory request return `invalid_parameter` before a provider call. Keep the region and other filters unchanged on continuation.
+
+Volcengine Resource Center rejects `ProjectName` and `Service` as API filter keys. The adapter applies `params.project_name` and the internal product service selector to each normalized page. Continue the returned cursor to obtain a complete project result.
 
 | Provider | Product-level operation names | `params` schema for each listed operation |
 | --- | --- | --- |
@@ -126,7 +128,7 @@ Volcengine inventory operations apply an exact top-level `region` as a Resource 
 | Tencent Cloud | `tencent.compute.list_instances`, `tencent.compute.list_disks`, `tencent.storage.list_buckets`, `tencent.network.list_resources`, `tencent.iam.list_resources`, `tencent.database.list_resources`, `tencent.kubernetes.list_resources`, `tencent.monitoring.list_alarms`, `tencent.logging.list_resources` | `view_id`: string; `resource_id`: string; `resource_alias`: string; `region`: string; `zone`: string; `vpc_id`: string; `subnet_id`: string |
 | Volcengine | `volcengine.compute.list_instances`, `volcengine.compute.list_disks`, `volcengine.storage.list_buckets`, `volcengine.network.list_resources`, `volcengine.iam.list_resources`, `volcengine.database.list_resources`, `volcengine.kubernetes.list_resources`, `volcengine.monitoring.list_alarms`, `volcengine.logging.list_resources` | `resource_id`: string; `region`: string; `project_name`: string |
 
-All declared parameters are typed filters; omitted parameters use the provider/profile defaults where supported, and undeclared parameters are rejected. The shared suffix semantics are: `compute.list_instances` (instance), `compute.list_disks` (disk), `storage.list_buckets` (bucket), `network.list_resources` (network, subnet, security group, public IP, or load balancer), `iam.list_resources` (user, role, service account, policy, or binding), `database.list_resources` (database or cache), `kubernetes.list_resources` (cluster or node pool), `monitoring.list_alarms` (alarm), and `logging.list_resources` (log project, group, index, or sink).
+All declared parameters are typed filters. Omitted parameters use the provider or profile defaults where supported. Undeclared parameters are rejected. The [product list table](providers.md#provider-capability-and-readiness) specifies the accepted domain and kinds for each suffix, including AWS network interfaces and Tencent NAT gateways.
 
 These are inventory/resource-graph-backed read-only control-plane metadata operations, not service-detail SDK operations. Each product operation delegates to the provider's fixed inventory backend and filters normalized rows for its domain/kinds after the provider returns a page. Therefore a response can contain an empty `rows` array while `next_cursor` is non-empty; continue with that cursor to scan the next provider page. The request remains constrained by the configured profile scope, registered operation, and declared parameter types/allow-list. Unknown profiles, unregistered operations, oversized pages, and provider errors are returned as safe errors. Metrics and costs are DSL-only connectors and intentionally have no `cloud_native_read` operation.
 
@@ -265,7 +267,7 @@ Tencent unified `resources` queries can opt into `options.resource_mode: direct`
 
 ### Azure and GCP backend and Kubernetes detail reads
 
-These operations are available in CloudInquire v0.6.1. Use `cloud_schema` to discover the schemas available to your configured profiles.
+These operations are available in CloudInquire v0.6.2. Use `cloud_schema` to discover the schemas available to your configured profiles.
 
 | Operation | Required parameters | Read scope |
 |---|---|---|

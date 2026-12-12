@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -24,18 +25,26 @@ import (
 
 var binary, runner, version, commit, targetOS, targetArch string
 var checks []string
+var startupMS = make(map[string]int64)
+
+// Only the first stdio response and HTTP readiness include loading the
+// executable and initializing linked cloud SDKs on a cold runner.
+const (
+	serverStartupTimeout = time.Minute
+	stdioResponseTimeout = 20 * time.Second
+)
 
 func main() {
 	flag.StringVar(&binary, "binary", "", "extracted executable")
 	flag.StringVar(&runner, "runner", "", "optional executable prefix, e.g. qemu-aarch64-static")
-	flag.StringVar(&version, "version", "0.6.1", "expected version")
+	flag.StringVar(&version, "version", "0.6.2", "expected version")
 	flag.StringVar(&commit, "commit", "", "expected source commit")
 	flag.StringVar(&targetOS, "os", "", "expected target OS")
 	flag.StringVar(&targetArch, "arch", "", "expected target architecture")
 	output := flag.String("out", "", "JSON evidence path")
 	flag.Parse()
 	err := smoke()
-	result := map[string]any{"passed": err == nil, "checks": checks, "os": targetOS, "arch": targetArch, "version": version, "commit": commit, "emulated": runner != "", "cloud_calls": false}
+	result := map[string]any{"passed": err == nil, "checks": checks, "startup_ms": startupMS, "os": targetOS, "arch": targetArch, "version": version, "commit": commit, "emulated": runner != "", "cloud_calls": false}
 	if err != nil {
 		result["error"] = err.Error()
 	}
@@ -160,14 +169,14 @@ func checkCall(response map[string]any) error {
 }
 
 func stdio(root string) error {
-	err := stdioCommand(cmd("serve", "--transport", "stdio", "--config", filepath.Join(root, "examples", "config.empty.yaml")))
+	err := stdioCommand("stdio", cmd("serve", "--transport", "stdio", "--config", filepath.Join(root, "examples", "config.empty.yaml")))
 	if err == nil {
 		checks = append(checks, "stdio MCP initialize/tools/help/schema/profiles")
 	}
 	return err
 }
 
-func stdioCommand(c *exec.Cmd) error {
+func stdioCommand(label string, c *exec.Cmd) error {
 	input, err := c.StdinPipe()
 	if err != nil {
 		return err
@@ -176,8 +185,7 @@ func stdioCommand(c *exec.Cmd) error {
 	if err != nil {
 		return err
 	}
-	var stderr bytes.Buffer
-	c.Stderr = &stderr
+	started := time.Now()
 	if err = c.Start(); err != nil {
 		return err
 	}
@@ -190,32 +198,15 @@ func stdioCommand(c *exec.Cmd) error {
 	}()
 	scan := bufio.NewScanner(output)
 	scan.Buffer(make([]byte, 4096), 4<<20)
-	request := func(value map[string]any) (map[string]any, error) {
+	request := func(step string, value map[string]any) (map[string]any, error) {
 		b, _ := json.Marshal(value)
 		if _, err := input.Write(append(b, '\n')); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("stdio %s: %w", step, err)
 		}
-		type result struct {
-			v   map[string]any
-			err error
-		}
-		done := make(chan result, 1)
-		go func() {
-			if !scan.Scan() {
-				done <- result{err: fmt.Errorf("stdio response missing")}
-				return
-			}
-			v, e := parse(scan.Bytes())
-			done <- result{v, e}
-		}()
-		select {
-		case r := <-done:
-			return r.v, r.err
-		case <-time.After(20 * time.Second):
-			return nil, fmt.Errorf("stdio response timeout")
-		}
+		return readStdioResponse(scan, step)
 	}
-	r, err := request(initialize())
+	r, err := request("initialize", initialize())
+	startupMS[label] = time.Since(started).Milliseconds()
 	if err != nil {
 		return err
 	}
@@ -226,7 +217,7 @@ func stdioCommand(c *exec.Cmd) error {
 	if err != nil {
 		return err
 	}
-	r, err = request(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+	r, err = request("tools/list", map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 	if err != nil {
 		return err
 	}
@@ -234,7 +225,7 @@ func stdioCommand(c *exec.Cmd) error {
 		return err
 	}
 	for i, name := range []string{"cloud_help", "cloud_schema", "cloud_profiles"} {
-		r, err = request(call(i+3, name, map[string]any{}))
+		r, err = request(name, call(i+3, name, map[string]any{}))
 		if err != nil {
 			return err
 		}
@@ -243,6 +234,58 @@ func stdioCommand(c *exec.Cmd) error {
 		}
 	}
 	return nil
+}
+
+func readStdioResponse(scan *bufio.Scanner, step string) (map[string]any, error) {
+	timeout := stdioResponseTimeout
+	if step == "initialize" {
+		timeout = serverStartupTimeout
+	}
+	done := make(chan bool, 1)
+	go func() { done <- scan.Scan() }()
+	select {
+	case ok := <-done:
+		if !ok {
+			if err := scan.Err(); err != nil {
+				return nil, fmt.Errorf("stdio %s: %w", step, err)
+			}
+			return nil, fmt.Errorf("stdio %s: response missing", step)
+		}
+	case <-time.After(timeout):
+		return nil, fmt.Errorf("stdio response timeout after %s waiting for %s", timeout, step)
+	}
+	// Decoding a large schema on the runner must not count against the
+	// server's response deadline once a complete line has arrived.
+	response, err := parse(scan.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("stdio %s: %w", step, err)
+	}
+	return response, nil
+}
+
+func waitForHTTP(client *http.Client, url string, exited <-chan struct{}) error {
+	ctx, cancel := context.WithTimeout(context.Background(), serverStartupTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	for {
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+		}
+		select {
+		case <-exited:
+			return fmt.Errorf("HTTP server exited before becoming ready")
+		case <-ctx.Done():
+			return fmt.Errorf("HTTP startup timeout after %s waiting for /healthz", serverStartupTimeout)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func httpSmoke() error {
@@ -269,28 +312,22 @@ func httpSmoke() error {
 	token := hex.EncodeToString(secret)
 	c := cmd("serve", "--transport", "http", "--config", path)
 	c.Env = append(os.Environ(), "CLOUDINQUIRE_AUTH_TOKEN="+token)
-	var stderr bytes.Buffer
-	c.Stderr = &stderr
+	started := time.Now()
 	if err = c.Start(); err != nil {
 		return err
 	}
-	defer func() { _ = c.Process.Kill(); _ = c.Wait() }()
+	exited := make(chan struct{})
+	go func() {
+		_ = c.Wait()
+		close(exited)
+	}()
+	defer func() { _ = c.Process.Kill(); <-exited }()
 	client := &http.Client{Timeout: 10 * time.Second}
 	base := "http://" + addr
-	ready := false
-	for i := 0; i < 100; i++ {
-		r, e := client.Get(base + "/healthz")
-		if e == nil {
-			r.Body.Close()
-			if r.StatusCode == 200 {
-				ready = true
-				break
-			}
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !ready {
-		return fmt.Errorf("HTTP startup failed")
+	err = waitForHTTP(client, base+"/healthz", exited)
+	startupMS["http"] = time.Since(started).Milliseconds()
+	if err != nil {
+		return err
 	}
 	post := func(value map[string]any, auth bool, host string) (map[string]any, int, error) {
 		b, _ := json.Marshal(value)

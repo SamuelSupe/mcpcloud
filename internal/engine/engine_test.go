@@ -573,6 +573,33 @@ func TestCursorStorePrunesExpiredEntriesAndBoundsCapacity(t *testing.T) {
 	}
 }
 
+func TestOversizedContinuationDoesNotEvictUsableCursor(t *testing.T) {
+	a := &engineAdapter{profile: "aws", provider: model.ProviderAWS, rows: []map[string]any{{"id": "a"}, {"id": "b"}}}
+	e := newTestEngine(t, a)
+	e.cursors.maxBytes = 512
+	q, err := e.Parse("resources")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := e.Query(t.Context(), q, 1)
+	if err != nil || first.NextCursor == "" {
+		t.Fatalf("first query: %+v, %v", first, err)
+	}
+	padding := strings.Repeat("x", 1024)
+	for _, data := range []any{padding, []map[string]any{{"entry": padding}}, map[string]string{"label": padding}, []map[string]string{{"route": padding}}} {
+		a.rows[1]["attributes"] = map[string]any{"data": data}
+		oversized, err := e.Query(t.Context(), q, 1)
+		var rejected *RequestError
+		if !errors.As(err, &rejected) || rejected.Code != "query_budget_exceeded" || oversized.NextCursor != "" || oversized.Status != "failed" || oversized.Stats.Returned != 0 {
+			t.Errorf("oversized continuation %T: status=%s returned=%d, error=%v", data, oversized.Status, oversized.Stats.Returned, err)
+		}
+	}
+	last, err := e.Next(first.NextCursor)
+	if err != nil || len(last.Rows) != 1 || last.Rows[0]["id"] != "b" {
+		t.Fatalf("existing cursor lost: %+v, %v", last, err)
+	}
+}
+
 func TestQueryContextCancellationIsReportedPerTarget(t *testing.T) {
 	adapter := &engineAdapter{profile: "aws-prod", provider: model.ProviderAWS, rows: []map[string]any{{"id": "1"}}}
 	engine := newTestEngine(t, adapter)
@@ -1326,6 +1353,7 @@ func TestQueryDecimalAggregates(t *testing.T) {
 		want   string
 	}{
 		{"decimal amounts", []any{0.1, "0.2"}, `[{"avg_attributes_n":0.15,"sum_attributes_n":0.3}]`},
+		{"single precision", []any{float32(0.1), json.Number("0.2")}, `[{"avg_attributes_n":0.15,"sum_attributes_n":0.3}]`},
 		{"cancellation", []any{json.Number("100000000000000000"), int64(1), json.Number("-100000000000000000")}, `[{"avg_attributes_n":0.3333333333333333,"sum_attributes_n":1}]`},
 		{"large exact mean", []any{int64(9007199254740992), int64(9007199254740994)}, `[{"avg_attributes_n":9007199254740993,"sum_attributes_n":18014398509481986}]`},
 	} {
@@ -1350,7 +1378,7 @@ func TestQueryDecimalAggregates(t *testing.T) {
 
 func TestNumericGroupKeysAcrossProviderRepresentations(t *testing.T) {
 	a := &engineAdapter{profile: "a", provider: model.ProviderAWS}
-	for _, n := range []any{json.Number("1.00"), 1, 1.0, json.Number("1e0"), "1", "01", json.Number("9007199254740993"), int64(9007199254740992)} {
+	for _, n := range []any{json.Number("1.00"), 1, 1.0, json.Number("1e0"), int8(1), uint8(1), int16(1), uint16(1), "1", "01", json.Number("9007199254740993"), int64(9007199254740992)} {
 		a.rows = append(a.rows, map[string]any{"attributes": map[string]any{"n": n}})
 	}
 	e := newTestEngine(t, a)
@@ -1363,7 +1391,7 @@ func TestNumericGroupKeysAcrossProviderRepresentations(t *testing.T) {
 	for _, row := range r.Rows {
 		counts = append(counts, row["count"])
 	}
-	if err != nil || !reflect.DeepEqual(counts, []any{4, 1, 1, 1, 1}) {
+	if err != nil || !reflect.DeepEqual(counts, []any{8, 1, 1, 1, 1}) {
 		t.Fatalf("rows=%v, err=%v", r.Rows, err)
 	}
 }

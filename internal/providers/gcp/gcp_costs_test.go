@@ -23,6 +23,8 @@ func TestGCPCostCursorBindsQueryAndAllowsPageSizeChanges(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = previous })
 	calls := 0
 	lastPageSize := ""
+	pollResult := `{"jobComplete":true,"jobReference":{"jobId":"job-1","location":"US"},"schema":{"fields":[]},"rows":[]}`
+	initial := `{"jobComplete":false,"jobReference":{"jobId":"job-1","location":"US"}}`
 	http.DefaultTransport = shared.ProviderTestRoundTripper(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "oauth2.googleapis.com" {
 			return shared.ProviderTestHTTPResponse(r, `{"access_token":"test","token_type":"Bearer","expires_in":3600}`), nil
@@ -32,13 +34,13 @@ func TestGCPCostCursorBindsQueryAndAllowsPageSizeChanges(t *testing.T) {
 		}
 		calls++
 		if r.Method == "POST" {
-			return shared.ProviderTestHTTPResponse(r, `{"jobComplete":false,"jobReference":{"jobId":"job-1","location":"US"}}`), nil
+			return shared.ProviderTestHTTPResponse(r, initial), nil
 		}
 		if !strings.HasSuffix(r.URL.Path, "/queries/job-1") {
 			return nil, fmt.Errorf("unexpected continuation %s", r.URL)
 		}
 		lastPageSize = r.URL.Query().Get("maxResults")
-		return shared.ProviderTestHTTPResponse(r, `{"jobComplete":true,"jobReference":{"jobId":"job-1","location":"US"},"schema":{"fields":[]},"rows":[]}`), nil
+		return shared.ProviderTestHTTPResponse(r, pollResult), nil
 	})
 	a := &gcpAdapter{name: "costs", profile: config.Profile{Credential: config.Credential{Source: "env", Env: map[string]string{"GOOGLE_APPLICATION_CREDENTIALS": "MCP_GCP_COST_CREDENTIALS"}}, Options: map[string]string{"billing_table": "billing-project.dataset.export", "billing_location": "US"}}}
 	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
@@ -91,5 +93,33 @@ func TestGCPCostCursorBindsQueryAndAllowsPageSizeChanges(t *testing.T) {
 	page, err = a.queryCosts(context.Background(), "projects/project-a", req)
 	if err != nil || page.NextToken != "" || calls != 2 || lastPageSize != "1" {
 		t.Fatalf("same query continuation: %+v %v calls=%d", page, err, calls)
+	}
+	const row = `"schema":{"fields":[{"name":"date"},{"name":"account"},{"name":"service"},{"name":"currency"},{"name":"amount"}]},"rows":[{"f":[{"v":"2026-09-01"},{"v":"project-a"},{"v":"compute"},{"v":"USD"},{"v":"0.12345678901234567"}]}]`
+	pollResult = `{"jobComplete":true,"totalRows":"2","pageToken":"more",` + row + `}`
+	page, err = a.queryCosts(t.Context(), "projects/project-a", req)
+	if err != nil || len(page.Rows) != 1 || page.NextToken == "" {
+		t.Fatalf("first results: %+v %v", page, err)
+	}
+	req.PageToken = page.NextToken
+	for _, invalid := range []string{
+		`{"jobComplete":true,"totalRows":"2",` + strings.Replace(row, "2026-09-01", "2026-02-31", 1) + `}`,
+		`{"jobComplete":true,"totalRows":"2","rows":[]}`,
+		`{"jobComplete":true,"totalRows":"3",` + row + `}`,
+		`{"jobComplete":true,"totalRows":"2","pageToken":"more",` + row + `}`,
+	} {
+		pollResult = invalid
+		if _, err := a.queryCosts(t.Context(), "projects/project-a", req); !shared.HasProviderErrorCode(err, "invalid_provider_response") {
+			t.Errorf("inconsistent continuation accepted: %v", err)
+		}
+	}
+	pollResult = `{"jobComplete":true,"totalRows":"2",` + strings.Replace(row, "compute", "storage", 1) + `}`
+	page, err = a.queryCosts(t.Context(), "projects/project-a", req)
+	if err != nil || len(page.Rows) != 1 || page.NextToken != "" || page.Rows[0]["service"] != "storage" {
+		t.Fatalf("last results: %+v %v", page, err)
+	}
+	req.PageToken = ""
+	initial = `{"jobComplete":false}`
+	if _, err := a.queryCosts(t.Context(), "projects/project-a", req); !shared.HasProviderErrorCode(err, "invalid_provider_response") {
+		t.Errorf("incomplete job without a job reference accepted: %v", err)
 	}
 }

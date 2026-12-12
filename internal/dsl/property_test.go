@@ -39,7 +39,7 @@ func TestPropertyEscapedStringPipelineRoundTrip(t *testing.T) {
 	rng := rand.New(rand.NewPCG(101, 202))
 	pool := []rune(`abc012\|,"'()[]中文🙂`)
 	fixed := []string{
-		`foo\`, `foo\\`, `a'b`, `a"b`, `a\"b`, `a\'b`, `x | limit 1`, `a,b`, `\\\`, `'"|\`,
+		`foo\`, `foo\\`, `a'b`, `a"b`, `a\"b`, `a\'b`, `x | limit 1`, `a,b`, `\\\`, `'"|\`, `a"]b`, `a']b`,
 	}
 	samples := append([]string(nil), fixed...)
 	for range 400 {
@@ -65,6 +65,17 @@ func TestPropertyEscapedStringPipelineRoundTrip(t *testing.T) {
 			ok2, err := q.Filter.Eval(map[string]any{"name": s + "!"})
 			if err != nil || ok2 {
 				t.Fatalf("Eval false positive for %q (lit=%s): ok=%v err=%v", s, lit, ok2, err)
+			}
+			field := "tags[" + lit + "]"
+			q, err = Parse("resources | where "+field+" == 42 | sort "+field+" | fields "+field, now)
+			if err != nil {
+				t.Fatalf("quoted field %s: %v", field, err)
+			}
+			row := map[string]any{"tags": map[string]any{s: 42}}
+			ok, err = q.Filter.Eval(row)
+			value, found := ValueAt(row, field)
+			if err != nil || !ok || !found || value != 42 {
+				t.Fatalf("quoted field %s: matched=%v, value=%v, err=%v", field, ok, value, err)
 			}
 		}
 	}

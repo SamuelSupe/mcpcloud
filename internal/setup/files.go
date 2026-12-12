@@ -65,13 +65,7 @@ func saveProfile(path, name string, profile config.Profile, expectedRevision *st
 		return fmt.Errorf("configuration must be a YAML mapping")
 	}
 	root := document.Content[0]
-	var profiles *yaml.Node
-	for i := 0; i < len(root.Content); i += 2 {
-		if root.Content[i].Value == "profiles" {
-			profiles = root.Content[i+1]
-			break
-		}
-	}
+	profiles := profilesNode(root)
 	if profiles == nil {
 		profiles = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "profiles"}, profiles)
@@ -96,7 +90,41 @@ func saveProfile(path, name string, profile config.Profile, expectedRevision *st
 	if err := encoder.Close(); err != nil {
 		return err
 	}
+	saved, err := config.ParseBytes(content.Bytes())
+	if err != nil || len(saved.Profiles) != len(cfg.Profiles) {
+		return fmt.Errorf("cannot preserve existing configuration")
+	}
 	return replaceConfiguration(path, original, existed, content.Bytes())
+}
+
+// A new top-level profiles key would shadow the entire inherited mapping.
+// Follow YAML merge precedence, preferring explicit keys and earlier sources.
+func profilesNode(node *yaml.Node) *yaml.Node {
+	switch node.Kind {
+	case yaml.AliasNode:
+		return profilesNode(node.Alias)
+	case yaml.SequenceNode:
+		for _, source := range node.Content {
+			if profiles := profilesNode(source); profiles != nil {
+				return profiles
+			}
+		}
+	case yaml.MappingNode:
+		var merge *yaml.Node
+		for i := 0; i < len(node.Content); i += 2 {
+			key, value := node.Content[i], node.Content[i+1]
+			if key.Value == "profiles" {
+				return value
+			}
+			if key.Tag == "!!merge" {
+				merge = value
+			}
+		}
+		if merge != nil {
+			return profilesNode(merge)
+		}
+	}
+	return nil
 }
 
 func lockConfiguration(path string) (func(), error) {

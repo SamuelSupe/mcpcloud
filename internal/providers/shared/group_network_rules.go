@@ -7,18 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"maps"
 	"net"
 	"net/netip"
-	"regexp"
 	"strings"
 )
 
 const SecurityGroupBatch = 25
 
-var SecurityGroupID = regexp.MustCompile(`^sg-[a-zA-Z0-9-]{1,120}$`)
+var SecurityGroupID = lazyregexp.New(`^sg-[a-zA-Z0-9-]{1,120}$`)
 
 type GroupRuleTarget struct {
 	Profile, Account, Region, Op, Service string

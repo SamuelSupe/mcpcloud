@@ -2,6 +2,16 @@
 
 CloudInquire 的当前发行包覆盖 Linux 和 Windows 的 amd64、arm64。历史版本的程序包使用当时的 MCPCloud 名称。
 
+## 当前源码的启动验证
+
+`scripts/smoke` 使用发行包中的可执行文件。stdio 的首个 `initialize` 响应和 HTTP 的 `/healthz` 就绪检查各有一分钟上限。后续 stdio 请求各等 20 秒，HTTP 客户端的单次请求上限仍为 10 秒。检查不会重启进程或重发 MCP 请求。
+
+`smoke.json` 的 `startup_ms` 记录从启动子进程到收到初始化响应或 HTTP 就绪的毫秒数。键 `stdio`、`generated_stdio`、`codex_stdio`、`http` 分别对应空配置、生成的客户端配置、Codex 配置和 HTTP 服务。启动中途失败时，结合 `passed` 和 `error` 查看已等待的时间和失败步骤。历史附件可能没有这个字段。Linux ARM64 的复现条件和验证边界记录在源码仓库的 `docs/validation/arm64-mcp-startup-20261212.md`。
+
+## v0.6.2 程序包
+
+[下载 CloudInquire v0.6.2](https://github.com/SamuelSupe/cloudinquire/releases/tag/v0.6.2)。Linux amd64 和 arm64 使用 TAR.GZ，Windows amd64 和 arm64 使用 ZIP。四种安装包均包含七云适配器。按 `SHA256SUMS` 校验下载文件，并通过对应的 `verification-<os>-<arch>.json` 核对包哈希、提交和启动耗时。各平台验证使用离线配置及本地模拟服务。
+
 ## v0.2.0 已发布程序包
 
 | 平台 | 架构名对应 | v0.2.0 验证 |

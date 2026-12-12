@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/numeric"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/requests"
@@ -76,14 +77,12 @@ func (a *alibabaAdapter) queryMetrics(ctx context.Context, req provider.QueryReq
 		}
 	}
 	account := shared.ScopeTail(accounts[0])
-	rows := make([]map[string]any, 0, len(datapoints))
+	page := provider.Page{Rows: make([]map[string]any, 0, len(datapoints)), NextToken: response.NextToken, Scanned: len(datapoints), Requests: 1}
 	for _, point := range datapoints {
-		timestamp, ok := alibabaMetricTime(point)
-		if !ok {
-			continue
-		}
+		timestamp, validTime := alibabaMetricTime(point)
 		value, statistic, ok := alibabaMetricValue(point)
-		if !ok {
+		if !validTime || !ok {
+			page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: alibabaMetricsOperation, Message: "CMS returned an invalid timestamp or numeric point"}
 			continue
 		}
 		pointDimensions := make(map[string]string, len(selector.Dimensions))
@@ -104,9 +103,9 @@ func (a *alibabaAdapter) queryMetrics(ctx context.Context, req provider.QueryReq
 		native["namespace"] = selector.Parts[0]
 		native["metric_name"] = selector.Parts[1]
 		native["statistic"] = statistic
-		rows = append(rows, row)
+		page.Rows = append(page.Rows, row)
 	}
-	return provider.Page{Rows: rows, NextToken: response.NextToken, Scanned: len(datapoints), Requests: 1}, nil
+	return shared.FinishMetricPage(page)
 }
 
 // alibabaMetricUnit preserves CloudMonitor's published unit without rescaling
@@ -196,16 +195,16 @@ func alibabaMetricTime(point map[string]any) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func alibabaMetricValue(point map[string]any) (float64, string, bool) {
+func alibabaMetricValue(point map[string]any) (json.Number, string, bool) {
 	for _, key := range []string{"Average", "Value", "Sum", "Maximum", "Minimum"} {
 		if value, ok := point[key]; ok {
-			parsed, err := shared.NumericValue(value)
+			parsed, err := numeric.Canonical(fmt.Sprint(value))
 			if err == nil {
 				return parsed, key, true
 			}
 		}
 	}
-	return 0, "", false
+	return "", "", false
 }
 
 func alibabaStatisticName(name string) bool {

@@ -54,6 +54,9 @@ func (a *azureAdapter) readAncestorActivitySettings(ctx context.Context, req pro
 		return provider.Page{Requests: 1}, shared.AuditReadIssue(op.Name, sub, "could not read the subscription ancestry", err)
 	}
 	subID := "/subscriptions/" + sub
+	if source.Incomplete != nil {
+		return provider.Page{Requests: source.Requests}, source.Incomplete
+	}
 	if len(source.Rows) != 1 || source.NextToken != "" || !strings.EqualFold(shared.StringValue(source.Rows[0]["id"]), subID) || !strings.EqualFold(shared.StringValue(source.Rows[0]["name"]), group) {
 		return provider.Page{Requests: 1}, &provider.Error{Code: "scope_not_allowed", Operation: op.Name, Message: "Resource Graph did not confirm the group as an ancestor of this subscription"}
 	}

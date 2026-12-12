@@ -170,15 +170,11 @@ func (a *alibabaAdapter) readResourceCenter(ctx context.Context, req provider.Na
 		}
 		view = configuredView
 	}
-	filters := map[string][]string{}
-	for param, key := range map[string]string{"resource_type": "ResourceType", "resource_id": "ResourceId", "resource_name": "ResourceName", "resource_group_id": "ResourceGroupId", "region": "RegionId"} {
-		value, err := shared.NativeString(req.Params, param)
-		if err != nil {
-			return provider.Page{}, err
-		}
-		if value != "" {
-			filters[key] = []string{value}
-		}
+	filters, err := shared.NativeInventoryFilters(req, "RegionId", map[string]string{
+		"resource_type": "ResourceType", "resource_id": "ResourceId", "resource_name": "ResourceName", "resource_group_id": "ResourceGroupId",
+	})
+	if err != nil {
+		return provider.Page{}, err
 	}
 	tagKey, err := shared.NativeString(req.Params, "tag_key")
 	if err != nil {

@@ -43,7 +43,7 @@ func (a *huaweiAdapter) collectCCESources(e shared.ControlPlaneEvidence, target 
 		e.Fail(field, target.InvalidResponse("unknown VPC region"))
 		return
 	}
-	httpConfig := huaweiHTTPConfig(e.Ctx).WithHttpRoundTripper(huaweiRDSRequestTransport{e.Ctx})
+	httpConfig := huaweiHTTPConfig(e.Ctx)
 	client, err := vpc.VpcClientBuilder().WithRegion(region).WithCredential(cred).WithHttpConfig(httpConfig).SafeBuild()
 	if err != nil {
 		e.Fail(field, err)

@@ -19,6 +19,9 @@ func TestTencentCostsAllowChangingTotals(t *testing.T) {
 	old := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = old })
 	total := 2
+	omitLast := false
+	omitTotal := false
+	billingTime := "2026-09-01"
 	http.DefaultTransport = shared.ProviderTestRoundTripper(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "billing.tencentcloudapi.com" {
 			return nil, fmt.Errorf("unexpected host: %s", r.URL.Host)
@@ -30,9 +33,15 @@ func TestTencentCostsAllowChangingTotals(t *testing.T) {
 		if body["PageSize"] != float64(100) || body["PageNo"] != float64(1) {
 			return nil, fmt.Errorf("unstable provider page: %v", body)
 		}
+		if omitTotal {
+			return shared.ProviderTestHTTPResponse(r, `{"Response":{"Detail":[]}}`), nil
+		}
 		details := make([]string, total)
 		for i := range details {
-			details[i] = fmt.Sprintf(`{"Name":"product-%d","TimeDetail":[{"Time":"2026-09-01","Money":"%d"}]}`, i, i+1)
+			details[i] = fmt.Sprintf(`{"Name":"product-%d","TimeDetail":[{"Time":%q,"Money":"%d"}]}`, i, billingTime, i+1)
+		}
+		if omitLast {
+			details = details[:len(details)-1]
 		}
 		return shared.ProviderTestHTTPResponse(r, fmt.Sprintf(`{"Response":{"Total":%d,"Detail":[%s]}}`, total, strings.Join(details, ","))), nil
 	})
@@ -55,5 +64,22 @@ func TestTencentCostsAllowChangingTotals(t *testing.T) {
 		if err != nil || len(page.Rows) != max(updatedTotal-1, 0) || page.NextToken != "" {
 			t.Fatalf("total %d: %+v %v", updatedTotal, page, err)
 		}
+	}
+	total, billingTime = 1, "2026-09-01 00:00:00"
+	page, err := a.queryCosts(t.Context(), provider.QueryRequest{Start: &start, End: &end})
+	if err != nil || len(page.Rows) != 1 || page.Rows[0]["date"] != "2026-09-01" {
+		t.Fatalf("billing timestamp: %+v, err=%v", page, err)
+	}
+	billingTime = "2026-02-31"
+	if _, err := a.queryCosts(t.Context(), provider.QueryRequest{Start: &start, End: &end}); !shared.HasProviderErrorCode(err, "invalid_provider_response") {
+		t.Errorf("invalid billing date accepted: %v", err)
+	}
+	total, omitLast, billingTime = 2, true, "2026-09-01"
+	if _, err := a.queryCosts(t.Context(), provider.QueryRequest{Start: &start, End: &end, Limit: 100}); !shared.HasProviderErrorCode(err, "invalid_provider_response") {
+		t.Fatalf("accepted only one of two reported products: %v", err)
+	}
+	omitTotal = true
+	if _, err := a.queryCosts(t.Context(), provider.QueryRequest{Start: &start, End: &end}); !shared.HasProviderErrorCode(err, "invalid_provider_response") {
+		t.Fatalf("missing total treated as a zero bill: %v", err)
 	}
 }

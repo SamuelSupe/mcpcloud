@@ -2,6 +2,7 @@ package alibaba
 
 import (
 	"context"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
@@ -14,7 +15,7 @@ const alibabaRolePoliciesOperation = "alibaba.ram.list_role_policy_attachments"
 
 const alibabaPolicyVersionOperation = "alibaba.ram.get_policy_version_evidence"
 
-var alibabaRAMName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$`)
+var alibabaRAMName = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$`)
 
 var alibabaRAMVersion = regexp.MustCompile(`^v[1-9][0-9]{0,9}$`)
 

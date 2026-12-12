@@ -27,7 +27,6 @@ func (a *huaweiAdapter) readRegionalDisk(ctx context.Context, req provider.Nativ
 		return provider.Page{}, err
 	}
 	config := huaweiHTTPConfig(ctx)
-	config.WithHttpRoundTripper(huaweiRDSRequestTransport{ctx})
 	client, err := evs.EvsClientBuilder().WithRegion(reg).WithCredential(credential).WithHttpConfig(config).SafeBuild()
 	if err != nil {
 		return provider.Page{}, huaweiDeepError(req.Operation, err)

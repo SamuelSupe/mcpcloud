@@ -301,15 +301,11 @@ func lexExpression(input string) ([]token, error) {
 				if i+1 >= len(input) || (input[i+1] != '"' && input[i+1] != '\'') {
 					return nil, fmt.Errorf("field index must be quoted")
 				}
-				q := input[i+1]
-				j := i + 2
-				for j < len(input) && !(input[j] == q && j+1 < len(input) && input[j+1] == ']') {
-					j++
-				}
-				if j+1 >= len(input) {
+				end := findBracketClose(input[i:])
+				if end < 0 {
 					return nil, fmt.Errorf("unterminated field index")
 				}
-				i = j + 2
+				i += end + 1
 				for i < len(input) && (unicode.IsLetter(rune(input[i])) || unicode.IsDigit(rune(input[i])) || strings.ContainsRune("_.", rune(input[i]))) {
 					i++
 				}

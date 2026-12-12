@@ -48,7 +48,7 @@ func (a *huaweiAdapter) ReadDatabaseBackupPage(ctx context.Context, req provider
 	httpConfig := huaweiHTTPConfig(ctx)
 	requestCtx, cancel := context.WithTimeout(ctx, httpConfig.Timeout)
 	defer cancel()
-	httpConfig.WithHttpRoundTripper(huaweiRDSRequestTransport{requestCtx})
+	httpConfig.WithHttpRoundTripper(huaweiTransport(requestCtx))
 	client, err := rds.RdsClientBuilder().WithRegion(reg).WithCredential(credential).WithHttpConfig(httpConfig).SafeBuild()
 	if err != nil {
 		return provider.DatabaseBackupPage{}, huaweiDeepError(op, err)

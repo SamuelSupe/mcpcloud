@@ -2,18 +2,18 @@ package tencent
 
 import (
 	"context"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"math"
-	"regexp"
 	"strings"
 	"time"
 )
 
 const tencentKafkaAuditOperation = "tencent.cloudaudit.get_ckafka_delivery_evidence"
 
-var kafkaTopicName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,249}$`)
+var kafkaTopicName = lazyregexp.New(`^[A-Za-z0-9._-]{1,249}$`)
 
 func tencentKafkaAuditSpec() provider.Operation {
 	op := shared.Operation(tencentKafkaAuditOperation, model.ProviderTencent, "cloudaudit", "Observe production on the CKafka topic configured for a CloudAudit track and UTC date", shared.DetailParameters("track_id", "utc_day"))

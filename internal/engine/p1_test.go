@@ -109,7 +109,7 @@ func TestPropertyCursorStoreO1ByteAndRowBounds(t *testing.T) {
 			t.Fatalf("iter %d counter drift: map=%d list=%d rows=%d/%d bytes=%d/%d",
 				iter, len(store.entries), store.order.Len(), store.storedRows, actualRows, store.storedBytes, actualBytes)
 		}
-		if len(store.entries) > store.max || (len(store.entries) > 1 && (store.storedRows > store.maxRows || store.storedBytes > store.maxBytes)) {
+		if len(store.entries) > store.max || store.storedRows > store.maxRows || store.storedBytes > store.maxBytes {
 			store.mu.Unlock()
 			t.Fatalf("iter %d bounds exceeded: entries=%d rows=%d bytes=%d", iter, len(store.entries), store.storedRows, store.storedBytes)
 		}

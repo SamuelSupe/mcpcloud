@@ -233,10 +233,11 @@ result returns invalid_provider_response and the original request_id.
 A repeated pagination cursor from a cloud API produces invalid_provider_response.
 The result keeps rows from earlier pages and marks the affected target as failed.
 
-If AWS Resource Explorer reaches its upstream limit, query reports
+If AWS Resource Explorer reaches its upstream limit or Azure Resource Graph
+truncates a result without a continuation, query reports
 stats.truncated, coverage.incomplete, and errors[].code upstream_result_limit.
-Native Resource Explorer pages report the same condition in incomplete and
-keep any next_cursor. Use a narrower resource-type filter or direct inventory.
+Native pages report the same condition in incomplete and keep any next_cursor.
+Narrow the region, scope or resource type, or use direct inventory.
 
 Input, configuration, and native read errors also produce versioned JSON for
 query and native-read. Scope lists known selectors. An empty scope means the

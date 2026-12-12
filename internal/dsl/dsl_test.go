@@ -354,6 +354,40 @@ func TestQuotedTagKeyPreservesLiteralDots(t *testing.T) {
 	}
 }
 
+func TestSummarizeRequiresAvailableInputAndResultFields(t *testing.T) {
+	for _, input := range []string{
+		`resources | summarize count() by region | fields id`,
+		`resources | summarize count() by region | fields region.name`,
+		`resources | where id["value"] exists`,
+		`resources | sort name | summarize count() by region`,
+		`resources | summarize count(count)`,
+		`resources | summarize count() by count.value`,
+		`resources | where sum_cost.value > 0`,
+		`costs | range last 24h | summarize sum(amount.total)`,
+		`resources | scope region in ("*", "us-east-1") | summarize count()`,
+	} {
+		if _, err := Parse(input, time.Time{}); err == nil {
+			t.Errorf("accepted %q", input)
+		}
+	}
+	for _, input := range []string{
+		`resources | summarize count(id) by region | fields region, count_id | sort count_id desc`,
+		`resources | summarize count() by tags | fields tags["team"], count`,
+		`iam | where condition.expression exists | fields condition.expression, scope.project_id`,
+	} {
+		if _, err := Parse(input, time.Time{}); err != nil {
+			t.Errorf("rejected %q: %v", input, err)
+		}
+	}
+}
+
+func TestQuotedTagKeysInSortAndSummarize(t *testing.T) {
+	q, err := Parse(`resources | summarize count(tags["created by (team)"]) by tags["cost center"] | sort tags["cost center"] desc`, time.Time{})
+	if err != nil || len(q.Aggregates) != 1 || q.Aggregates[0].Field != `tags["created by (team)"]` || len(q.Sort) != 1 || q.Sort[0].Field != q.GroupBy[0] || q.Sort[0].Direction != "desc" {
+		t.Fatalf("query=%+v, err=%v", q, err)
+	}
+}
+
 func TestExplainedFilterPreservesWhereStagePrecedence(t *testing.T) {
 	q, err := Parse(`resources | where state == "ready" or kind == "disk" | where region == "east" | where name == "a" or name == "b"`, time.Time{})
 	if err != nil {

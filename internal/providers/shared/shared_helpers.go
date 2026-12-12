@@ -1,14 +1,12 @@
 package shared
 
 import (
-	"encoding/json"
 	"fmt"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"io"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -43,19 +41,6 @@ func StringTags(values map[string]string) map[string]any {
 		result[key] = value
 	}
 	return result
-}
-
-func NumericValue(value any) (float64, error) {
-	switch item := value.(type) {
-	case float64:
-		return item, nil
-	case json.Number:
-		return item.Float64()
-	case string:
-		return strconv.ParseFloat(item, 64)
-	default:
-		return strconv.ParseFloat(fmt.Sprint(value), 64)
-	}
 }
 
 func Deref(value *string) string {

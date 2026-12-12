@@ -70,7 +70,8 @@ func New(registry *provider.Registry, limits config.Limits) *Engine {
 
 func (e *Engine) Parse(input string) (dsl.Query, error) { return dsl.Parse(input, e.now().UTC()) }
 
-// RequestError identifies a rejected query or native request before a provider call.
+// RequestError identifies a request rejected by the engine, including a
+// completed query whose continuation cannot fit in the cursor store.
 type RequestError struct {
 	Code    string
 	Message string
@@ -155,10 +156,15 @@ func (e *Engine) Query(ctx context.Context, query dsl.Query, pageSize int) (mode
 	rows := result.Rows
 	result.Rows = nil
 	result.NextCursor = e.cursors.Put(cursorState{
-		rows: rows[pageSize:], base: result, pageSize: pageSize,
+		// A limited result can still share its backing array with discarded rows.
+		rows: slices.Clone(rows[pageSize:]), base: result, pageSize: pageSize,
 	})
+	if result.NextCursor == "" {
+		result.Status = "failed"
+		result.Stats.Returned = 0
+		return result, &RequestError{Code: "query_budget_exceeded", Message: "query exceeds the cursor storage budget. Select fewer fields or lower the limit"}
+	}
 	result.Rows = slices.Clone(rows[:pageSize])
-	clear(rows[:pageSize])
 	result.Stats.Returned = len(result.Rows)
 	return result, nil
 }
@@ -346,18 +352,9 @@ func (e *Engine) NativeReadWithID(ctx context.Context, correlationID, profile st
 	if selected.CollectsProviderPages {
 		budget = e.limits.MaxProviderRequests
 	}
-	page, requests, err := e.readPageGuarded(ctx, profile, request.Region, budget, selected.RequestsPerRead, func(requestBudget int) (page provider.Page, err error) {
-		defer func() {
-			if r := recover(); r != nil {
-				err = &provider.Error{
-					Code:      "internal_error",
-					Operation: request.Operation,
-					Message:   "provider native read panicked",
-				}
-			}
-		}()
+	page, requests, err := e.readPageGuarded(ctx, profile, request.Region, request.Operation, budget, selected.RequestsPerRead, func(requestBudget int) (provider.Page, error) {
 		request.RequestBudget = requestBudget
-		page, err = adapter.NativeRead(ctx, request)
+		page, err := adapter.NativeRead(ctx, request)
 		if err == nil && request.PageToken != "" && page.NextToken == request.PageToken {
 			return page, &provider.Error{Code: "invalid_provider_response", Operation: request.Operation, Message: "provider returned a repeated pagination cursor"}
 		}
@@ -541,8 +538,17 @@ func readPageWithRetry(ctx context.Context, maxRequests, minReadRequests int, re
 	return readPageWithPolicy(ctx, nil, "", "", maxRequests, minReadRequests, nil, read, observer)
 }
 
-func (e *Engine) readPageGuarded(ctx context.Context, profile, region string, maxRequests, minReadRequests int, read func(requestBudget int) (provider.Page, error), observer attemptObserver) (provider.Page, int, error) {
-	return readPageWithPolicy(ctx, e.breaker, profile, region, maxRequests, minReadRequests, equalJitter, read, observer)
+func (e *Engine) readPageGuarded(ctx context.Context, profile, region, operation string, maxRequests, minReadRequests int, read func(requestBudget int) (provider.Page, error), observer attemptObserver) (provider.Page, int, error) {
+	// Recover at the attempt boundary so the audit, budget and earlier pages survive an SDK panic.
+	guarded := func(budget int) (page provider.Page, err error) {
+		defer func() {
+			if recover() != nil {
+				err = &provider.Error{Code: "internal_error", Operation: operation, Message: "provider read panicked"}
+			}
+		}()
+		return read(budget)
+	}
+	return readPageWithPolicy(ctx, e.breaker, profile, region, maxRequests, minReadRequests, equalJitter, guarded, observer)
 }
 
 const maxReadAttempts = 3
@@ -565,6 +571,10 @@ func readPageWithPolicy(ctx context.Context, breaker *targetBreaker, profile, re
 		attempt++
 		started := time.Now()
 		page, err := read(maxRequests - requests)
+		if err != nil && ctx.Err() != nil {
+			// SDKs may wrap cancellation as a retryable transport failure.
+			err = ctx.Err()
+		}
 		if observer != nil {
 			observer(attempt, page, err, started)
 		}

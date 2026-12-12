@@ -3,11 +3,11 @@ package provider
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 )
 
@@ -16,7 +16,7 @@ const (
 	HuaweiIAMAuthorizationSchemaOperation = "huawei.iam.get_authorization_schema"
 )
 
-var regionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var regionPattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 type scopedAdapter struct {
 	Adapter

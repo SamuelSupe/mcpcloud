@@ -35,6 +35,9 @@ func Validate(q Query) error {
 	if q.Limit <= 0 || q.Limit > 50_000 {
 		return fmt.Errorf("limit must be between 1 and 50000")
 	}
+	if len(q.Scope.Regions) > 1 && contains(q.Scope.Regions, "*") {
+		return fmt.Errorf("scope region cannot combine * with exact regions")
+	}
 	if q.Source == model.SourceMetrics {
 		if q.Range == nil {
 			return fmt.Errorf("metrics queries require a range stage")
@@ -97,24 +100,43 @@ func Validate(q Query) error {
 	}
 	aggregateAliases := map[string]bool{}
 	for _, aggregate := range q.Aggregates {
+		if aggregateOutputField(aggregate.Field) {
+			return fmt.Errorf("aggregate output field %q cannot be an aggregate input", aggregate.Field)
+		}
 		if aggregate.Function != "count" && !numericAggregateField(aggregate.Field) {
 			return fmt.Errorf("aggregate %s requires a numeric value, amount, attributes.*, or native.* field", aggregate.Function)
 		}
 		aggregateAliases[aggregate.Alias] = true
 	}
-	for _, field := range q.Fields {
-		if aggregateOutputField(field) && !aggregateAliases[field] {
-			return fmt.Errorf("aggregate output field %q is not produced by summarize", field)
-		}
-	}
+	groupKeys := map[string]bool{}
 	for _, field := range q.GroupBy {
 		if aggregateOutputField(field) {
 			return fmt.Errorf("aggregate output field %q cannot be a group key", field)
 		}
+		groupKeys[field] = true
+	}
+	checkOutput := func(field string) error {
+		if aggregateAliases[field] {
+			return nil
+		}
+		if aggregateOutputField(field) {
+			return fmt.Errorf("aggregate output field %q is not produced by summarize", field)
+		}
+		// A grouped map remains available for nested projections. Other group
+		// keys are stored under the exact field expression used in the query.
+		if len(q.Aggregates) != 0 && !groupKeys[field] && !groupKeys[splitPath(field)[0]] {
+			return fmt.Errorf("field %q is not produced by summarize", field)
+		}
+		return nil
+	}
+	for _, field := range q.Fields {
+		if err := checkOutput(field); err != nil {
+			return err
+		}
 	}
 	for _, sortField := range q.Sort {
-		if aggregateOutputField(sortField.Field) && !aggregateAliases[sortField.Field] {
-			return fmt.Errorf("aggregate output field %q is not produced by summarize", sortField.Field)
+		if err := checkOutput(sortField.Field); err != nil {
+			return err
 		}
 	}
 	if err := validateNativeExpression(q.Filter, q.IncludeNative); err != nil {
@@ -134,7 +156,7 @@ func numericAggregateField(field string) bool {
 	if len(parts) == 0 {
 		return false
 	}
-	return parts[0] == "value" || parts[0] == "amount" || (len(parts) > 1 && (parts[0] == "attributes" || parts[0] == "native"))
+	return field == "value" || field == "amount" || (len(parts) > 1 && (parts[0] == "attributes" || parts[0] == "native"))
 }
 
 func fieldAllowedForSource(source model.Source, field string) bool {
@@ -144,7 +166,14 @@ func fieldAllowedForSource(source model.Source, field string) bool {
 	}
 	root := parts[0]
 	if aggregateOutputField(root) {
-		return true
+		return len(parts) == 1
+	}
+	if len(parts) > 1 {
+		switch root {
+		case "scope", "tags", "attributes", "native", "dimensions", "condition":
+		default:
+			return false
+		}
 	}
 	common := map[string]bool{
 		"provider": true, "profile": true, "domain": true, "service": true, "kind": true,

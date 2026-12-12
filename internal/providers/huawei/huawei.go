@@ -187,15 +187,7 @@ func (a *huaweiAdapter) Query(ctx context.Context, req provider.QueryRequest) (p
 	if req.Source != model.SourceResources && req.Source != model.SourceIAM {
 		return provider.Page{}, shared.UnsupportedSource(req.Source, huaweiResourcesOperation)
 	}
-	allowed := a.profile.Scopes.Projects
-	if len(allowed) == 0 {
-		allowed = a.profile.Scopes.Accounts
-	}
-	projects, err := shared.RestrictValues(allowed, req.Accounts, huaweiResourcesOperation, "project")
-	if err != nil {
-		return provider.Page{}, err
-	}
-	page, err := a.list(ctx, map[string]string{"region": req.Region}, projects, req.PageToken, req.Limit)
+	page, err := a.list(ctx, map[string]string{"region": req.Region}, req.Accounts, req.PageToken, req.Limit)
 	if req.Source == model.SourceIAM {
 		page = shared.DomainPage(page, "iam")
 	}
@@ -207,8 +199,12 @@ func (a *huaweiAdapter) NativeRead(ctx context.Context, req provider.NativeReque
 }
 
 func (a *huaweiAdapter) readRMS(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {
-	params := map[string]string{}
-	for _, key := range []string{"region", "type", "id", "name", "enterprise_project_id"} {
+	region, err := shared.NativeInventoryRegion(req, "region")
+	if err != nil {
+		return provider.Page{}, err
+	}
+	params := map[string]string{"region": region}
+	for _, key := range []string{"type", "id", "name", "enterprise_project_id"} {
 		value, err := shared.NativeString(req.Params, key)
 		if err != nil {
 			return provider.Page{}, err
@@ -217,45 +213,50 @@ func (a *huaweiAdapter) readRMS(ctx context.Context, req provider.NativeRequest)
 			params[key] = value
 		}
 	}
-	allowed := a.profile.Scopes.Projects
-	if len(allowed) == 0 {
-		allowed = a.profile.Scopes.Accounts
-	}
-	return a.list(ctx, params, allowed, req.PageToken, req.Limit)
+	return a.list(ctx, params, nil, req.PageToken, req.Limit)
 }
 
-func (a *huaweiAdapter) list(ctx context.Context, params map[string]string, allowedProjects []string, pageToken string, limit int) (provider.Page, error) {
+func (a *huaweiAdapter) list(ctx context.Context, params map[string]string, requested []string, pageToken string, limit int) (provider.Page, error) {
 	if err := ctx.Err(); err != nil {
 		return provider.Page{}, err
 	}
-	regionID := params["region"]
-	if regionID == "" || regionID == "*" {
-		if len(a.profile.Regions) > 0 && a.profile.Regions[0] != "*" {
-			regionID = a.profile.Regions[0]
-		} else {
-			regionID = "cn-north-4"
-		}
+	configured, label := a.profile.Scopes.Projects, "project"
+	if len(configured) == 0 {
+		configured, label = a.profile.Scopes.Accounts, "account"
+	}
+	scopes, err := shared.RestrictValues(configured, requested, huaweiResourcesOperation, label)
+	if err != nil {
+		return provider.Page{}, err
 	}
 	credential, err := a.huaweiGlobalCredential(huaweiResourcesOperation)
 	if err != nil {
 		return provider.Page{}, err
 	}
-	// RMS exposes a global endpoint. regionID is the resource filter sent in
-	// ListAllResourcesRequest and must not be used to resolve the RMS endpoint.
+	// The global RMS endpoint's SDK region must not restrict an unscoped
+	// inventory read to resources in cn-north-4.
 	region := rmsregion.CN_NORTH_4
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= 0 {
-		return provider.Page{}, ctx.Err()
-	}
 	hc, err := rms.RmsClientBuilder().WithRegion(region).WithCredential(credential).WithHttpConfig(huaweiHTTPConfig(ctx)).SafeBuild()
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "authentication_error", Operation: huaweiResourcesOperation, Message: err.Error()}
+	}
+	// SafeBuild resolves the RMS domain. Project IDs on individual resources
+	// identify a different scope and cannot be used to match an account.
+	if label == "account" && len(scopes) > 0 && !shared.StringIn(scopes, credential.DomainId) {
+		return provider.Page{}, &provider.Error{Code: "scope_not_allowed", Operation: huaweiResourcesOperation, Message: "credential domain does not match the selected account"}
 	}
 	client := rms.NewRmsClient(hc)
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
 	limit32 := int32(limit)
-	request := &rmsmodel.ListAllResourcesRequest{RegionId: &regionID, Limit: &limit32}
+	request := &rmsmodel.ListAllResourcesRequest{Limit: &limit32}
+	regionID := params["region"]
+	if regionID == "" && len(a.profile.Regions) == 1 {
+		regionID = a.profile.Regions[0]
+	}
+	if regionID != "" && regionID != "*" {
+		request.RegionId = &regionID
+	}
 	if pageToken != "" {
 		request.Marker = &pageToken
 	}
@@ -272,11 +273,11 @@ func (a *huaweiAdapter) list(ctx context.Context, params map[string]string, allo
 		request.EpId = &value
 	}
 	response, err := client.ListAllResources(request)
+	if ctx.Err() != nil {
+		return provider.Page{}, ctx.Err()
+	}
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "huawei_api_error", Operation: huaweiResourcesOperation, Message: err.Error(), Retryable: shared.ContainsAny(strings.ToLower(err.Error()), "throttl", "timeout")}
-	}
-	if err := ctx.Err(); err != nil {
-		return provider.Page{}, err
 	}
 	var resources []rmsmodel.ResourceEntity
 	if response.Resources != nil {
@@ -285,20 +286,12 @@ func (a *huaweiAdapter) list(ctx context.Context, params map[string]string, allo
 	rows := make([]map[string]any, 0, len(resources))
 	now := time.Now().UTC()
 	for _, resource := range resources {
+		if label == "project" && !shared.StringIn(scopes, shared.Deref(resource.ProjectId)) {
+			continue
+		}
 		row := a.row(resource, now)
-		if len(allowedProjects) > 0 {
-			scope := row["scope"].(map[string]any)
-			project := shared.StringValue(scope["project_id"])
-			allowed := false
-			for _, candidate := range allowedProjects {
-				if project == candidate {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				continue
-			}
+		if label == "account" && len(scopes) > 0 {
+			row["scope"].(map[string]any)["account_id"] = credential.DomainId
 		}
 		rows = append(rows, row)
 	}
@@ -332,9 +325,6 @@ func (a *huaweiAdapter) row(resource rmsmodel.ResourceEntity, observed time.Time
 	row := shared.BaseRow(model.ProviderHuawei, a.name, id, name, service, nativeType, region, "", observed)
 	scope := row["scope"].(map[string]any)
 	scope["project_id"] = project
-	if len(a.profile.Scopes.Projects) == 0 && len(a.profile.Scopes.Accounts) > 0 {
-		scope["account_id"] = a.profile.Scopes.Accounts[0]
-	}
 	scope["resource_group_id"] = shared.Deref(resource.EpId)
 	row["state"] = shared.Deref(resource.ProvisioningState)
 	tags := map[string]any{}

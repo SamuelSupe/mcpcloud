@@ -4,7 +4,7 @@
 
 ```sh
 go test -count=1 ./...
-go run ./scripts/release --version v0.6.1 --out dist/v0.6.1
+go run ./scripts/release --version v0.6.2 --out dist/v0.6.2
 ```
 
 如需从源码按需裁剪单云或多云二进制（不用于正式七云发行包），可组合使用 `no_aws`、`no_gcp`、`no_azure`、`no_alibaba`、`no_huawei`、`no_tencent`、`no_volcengine` 构建标签：
@@ -24,12 +24,14 @@ go build -tags "no_gcp no_azure no_alibaba no_huawei no_tencent no_volcengine" .
 解压后验证实际包内的程序，而非工作树旧程序：
 
 ```sh
-go run ./scripts/smoke --binary /absolute/path/extracted/cloudinquire --version 0.6.1 --commit FULL_RELEASE_COMMIT --os linux --arch amd64 --out verification-linux-amd64.json
+go run ./scripts/smoke --binary /absolute/path/extracted/cloudinquire --version 0.6.2 --commit FULL_RELEASE_COMMIT --os linux --arch amd64 --out verification-linux-amd64.json
 ```
 
 Windows 指定 exe、`--os windows --arch amd64` 或 `--arch arm64`，须在对应架构主机运行。Linux ARM64 若使用仿真，在 Linux amd64 主机添加 `--runner /absolute/path/qemu-aarch64-static --os linux --arch arm64`；结果必须标明仿真。检查不需要云账号。查询样例使用回环模拟接口。
 
-将 smoke 验证结果作为 Release 附件后，重新生成校验清单以覆盖所有分发资产；校验清单自身不纳入自身哈希。发布前按 manifest 核对版本、源提交、目标架构、各包哈希以及文档。更新说明保留当前限制，不能把启动验证写成云端全量复验。
+从同一个成功的工作流运行下载 `release-packages` 和四个 `verification-<os>-<arch>` 产物。将各平台的 `smoke.json` 分别命名为 `verification-<os>-<arch>.json`。核对 `passed`、`commit`、`archive_sha256`、运行器架构和 `startup_ms`，确认与 manifest 和工作流记录对应。首个 stdio 响应和 HTTP 就绪各限一分钟，后续 stdio 响应各限 20 秒。
+
+在单独的发布目录中放入四个安装包、独立安装指南、manifest、`unit-tests.txt` 和四份平台验证记录。重新生成 `SHA256SUMS` 覆盖这 11 份文件，清单本身不参与计算。先核验草稿附件，再公开发布，并重新下载核对。更新说明保留当前限制，不能把启动验证写成云端全量复验。
 
 将发布准备合并主线后，从远端检出准确提交再构建、验证，创建对应 Git tag，并发布 GitHub Release。Tag、二进制内嵌 commit、Release target 和 manifest 必须一致。不要移动已有发布 tag 或覆盖同名资产；修订使用新版本。没有附带 Docker 镜像。
 

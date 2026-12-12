@@ -35,28 +35,34 @@ func (a *azureAdapter) queryMetrics(ctx context.Context, req provider.QueryReque
 	resourceID := selector.Dimensions["resource_id"]
 	resourcePath := ""
 	metricRegion := req.Region
-	resourceRequests := 0
+	var page provider.Page
 	if resourceID != "" {
 		resourcePath, err = azureMetricResourcePath(subscription, selector.Parts[0], resourceID)
 		if err != nil {
 			return provider.Page{}, &provider.Error{Code: "invalid_scope", Operation: azureMetricsOperation, Message: err.Error()}
 		}
+		if req.RequestBudget == 1 {
+			return page, &provider.Error{Code: "query_budget_exceeded", Operation: azureMetricsOperation, Message: "resource lookup and metric read require two requests"}
+		}
 		inventory, inventoryErr := a.graph(ctx, "Resources | where id =~ '"+escapeKQL(resourceID)+"' | project id, location, type, subscriptionId", []string{subscription}, "", 2)
+		page.Requests = max(1, inventory.Requests)
 		if inventoryErr != nil {
-			return provider.Page{}, inventoryErr
+			return page, inventoryErr
+		}
+		if inventory.Incomplete != nil {
+			return page, inventory.Incomplete
 		}
 		if inventory.NextToken != "" || len(inventory.Rows) != 1 || !strings.EqualFold(shared.StringValue(inventory.Rows[0]["id"]), resourceID) {
-			return provider.Page{}, &provider.Error{Code: "invalid_scope", Operation: azureMetricsOperation, Message: "resource_id was not found in the selected subscription"}
+			return page, &provider.Error{Code: "invalid_scope", Operation: azureMetricsOperation, Message: "resource_id was not found in the selected subscription"}
 		}
 		metricRegion, err = verifyAzureResourceRegion(shared.StringValue(inventory.Rows[0]["region"]), req.Region, a.profile.Regions, azureMetricsOperation)
 		if err != nil {
-			return provider.Page{}, err
+			return page, err
 		}
-		resourceRequests = inventory.Requests
 	}
 	token, err := a.accessToken(ctx, azureMetricsOperation)
 	if err != nil {
-		return provider.Page{}, err
+		return page, err
 	}
 	step := req.Step
 	if step <= 0 {
@@ -91,22 +97,24 @@ func (a *azureAdapter) queryMetrics(ctx context.Context, req provider.QueryReque
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return provider.Page{}, err
+		return page, err
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
+	page.Requests++
 	response, err := providerkit.SafeHTTPClient().Do(request)
 	if err != nil {
-		return provider.Page{}, &provider.Error{Code: "azure_api_error", Operation: azureMetricsOperation, Message: err.Error(), Retryable: true}
+		return page, &provider.Error{Code: "azure_api_error", Operation: azureMetricsOperation, Message: err.Error(), Retryable: true}
 	}
 	defer response.Body.Close()
 	if err := shared.ProviderHTTPStatus(response, azureMetricsOperation, "azure_api_error"); err != nil {
-		return provider.Page{}, err
+		return page, err
 	}
 	var payload struct {
 		Value []struct {
-			ID   string `json:"id"`
-			Type string `json:"type"`
-			Name struct {
+			ID        string `json:"id"`
+			ErrorCode string `json:"errorCode"`
+			Type      string `json:"type"`
+			Name      struct {
 				Value string `json:"value"`
 			} `json:"name"`
 			Unit       string `json:"unit"`
@@ -129,18 +137,26 @@ func (a *azureAdapter) queryMetrics(ctx context.Context, req provider.QueryReque
 		} `json:"value"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(&payload); err != nil {
-		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: azureMetricsOperation, Message: err.Error()}
+		return page, &provider.Error{Code: "invalid_provider_response", Operation: azureMetricsOperation, Message: err.Error()}
 	}
-	rows := make([]map[string]any, 0)
+	if payload.Value == nil {
+		return page, &provider.Error{Code: "invalid_provider_response", Operation: azureMetricsOperation, Message: "Azure Monitor omitted the metric result array"}
+	}
 	for _, metric := range payload.Value {
+		if metric.ErrorCode != "" && !strings.EqualFold(metric.ErrorCode, "Success") {
+			page.Incomplete = &provider.Error{Code: "azure_api_error", Operation: azureMetricsOperation, Message: "Azure Monitor reported a metric query failure"}
+			continue
+		}
 		for _, series := range metric.TimeSeries {
 			dimensions := make(map[string]string, len(series.Metadata))
 			for _, item := range series.Metadata {
 				dimensions[item.Name.Value] = item.Value
 			}
 			for _, point := range series.Data {
+				page.Scanned++
 				timestamp, err := time.Parse(time.RFC3339Nano, point.Timestamp)
 				if err != nil {
+					page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: azureMetricsOperation, Message: "Azure Monitor returned an invalid point timestamp"}
 					continue
 				}
 				value, statistic, ok := azureMetricValue(point.Average, point.Total, point.Minimum, point.Maximum, point.Count)
@@ -157,11 +173,11 @@ func (a *azureAdapter) queryMetrics(ctx context.Context, req provider.QueryReque
 				native["metric_namespace"] = selector.Parts[0]
 				native["metric_name"] = metric.Name.Value
 				native["statistic"] = statistic
-				rows = append(rows, row)
+				page.Rows = append(page.Rows, row)
 			}
 		}
 	}
-	return provider.Page{Rows: rows, Scanned: len(rows), Requests: 1 + resourceRequests}, nil
+	return shared.FinishMetricPage(page)
 }
 
 func (a *azureAdapter) queryCosts(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
@@ -201,6 +217,9 @@ func (a *azureAdapter) queryCosts(ctx context.Context, req provider.QueryRequest
 	if err := shared.ProviderHTTPStatus(response, azureCostsOperation, "azure_api_error"); err != nil {
 		return provider.Page{}, err
 	}
+	if response.StatusCode == http.StatusNoContent {
+		return provider.Page{Requests: 1}, nil
+	}
 	return decodeAzureCostPage(response.Body, subscription, a.name)
 }
 
@@ -233,6 +252,9 @@ func decodeAzureCostPage(body io.Reader, subscription, profile string) (provider
 	if err := decoder.Decode(&payload); err != nil {
 		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: azureCostsOperation, Message: err.Error()}
 	}
+	if payload.Properties.Rows == nil {
+		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: azureCostsOperation, Message: "Azure Cost Management omitted rows"}
+	}
 	next, err := azureCostSkipToken(payload.Properties.NextLink, subscription)
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: azureCostsOperation, Message: err.Error()}
@@ -249,15 +271,15 @@ func decodeAzureCostPage(body io.Reader, subscription, profile string) (provider
 				values[columns[i]] = value
 			}
 		}
-		amount, err := shared.ParseAmount(fmt.Sprint(firstNonNil(values["cost"], values["totalcost"], values["pretaxcost"])))
-		if err != nil {
-			return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: azureCostsOperation, Message: "cost amount is invalid"}
-		}
+		currency, _ := values["currency"].(string)
+		amount := fmt.Sprint(firstNonNil(values["cost"], values["totalcost"], values["pretaxcost"]))
 		date := azureCostDate(firstNonNil(values["usagedate"], values["date"]))
-		service := fmt.Sprint(firstNonNil(values["servicename"], values["service"]))
-		currency := fmt.Sprint(values["currency"])
+		service := shared.StringValue(firstNonNil(values["servicename"], values["service"]))
 		id := strings.Join([]string{date, subscription, service, currency}, ":")
-		row := shared.CostRow(model.ProviderAzure, profile, id, date, subscription, service, "", amount, currency)
+		row, err := shared.CostRow(model.ProviderAzure, profile, id, date, subscription, service, "", amount, currency)
+		if err != nil {
+			return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: azureCostsOperation, Message: err.Error()}
+		}
 		native := row["native"].(map[string]any)
 		native["scope_type"] = "subscription"
 		rows = append(rows, row)
@@ -323,11 +345,11 @@ func firstNonNil(values ...any) any {
 }
 
 func azureCostDate(value any) string {
-	raw := fmt.Sprint(value)
-	if len(raw) == 8 {
-		if parsed, err := time.Parse("20060102", raw); err == nil {
-			return parsed.Format("2006-01-02")
+	raw := shared.StringValue(value)
+	for _, layout := range []string{"20060102", time.DateOnly, time.RFC3339} {
+		if parsed, err := time.Parse(layout, raw); err == nil {
+			return parsed.Format(time.DateOnly)
 		}
 	}
-	return raw
+	return ""
 }

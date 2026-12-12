@@ -681,6 +681,7 @@ func TestAzureIAMProductUsesAuthorizationResourcesQuery(t *testing.T) {
 	oldTransport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })
 	var graphBody map[string]any
+	var graphReply string
 	http.DefaultTransport = shared.ProviderTestRoundTripper(func(request *http.Request) (*http.Response, error) {
 		if request.URL.Host == "login.microsoftonline.com" {
 			return shared.ProviderTestHTTPResponse(request, `{"access_token":"azure-token","token_type":"Bearer","expires_in":3600}`), nil
@@ -694,6 +695,9 @@ func TestAzureIAMProductUsesAuthorizationResourcesQuery(t *testing.T) {
 		}
 		if err := json.Unmarshal(body, &graphBody); err != nil {
 			return nil, err
+		}
+		if graphReply != "" {
+			return shared.ProviderTestHTTPResponse(request, graphReply), nil
 		}
 		return shared.ProviderTestHTTPResponse(request, `{"data":[{"id":"/subscriptions/sub-1/providers/Microsoft.Authorization/roleAssignments/role-1","name":"role-1","type":"Microsoft.Authorization/roleAssignments","location":"eastasia","subscriptionId":"sub-1","resourceGroup":"rg","properties":{"principalId":"principal-1","principalType":"User","roleDefinitionId":"role-definition-1","scope":"/subscriptions/sub-1"}}],"$skipToken":"azure-next","totalRecords":1}`), nil
 	})
@@ -719,6 +723,31 @@ func TestAzureIAMProductUsesAuthorizationResourcesQuery(t *testing.T) {
 	}
 	if len(page.Rows) != 1 || page.Rows[0]["domain"] != "iam" || page.Rows[0]["kind"] != "binding" || page.NextToken != "azure-next" || page.Scanned != 1 || page.Requests != 1 {
 		t.Fatalf("Azure IAM product page = %#v, want one IAM binding with cursor/stats", page)
+	}
+	graphReply = `{"data":[],"totalRecords":0}`
+	req := provider.NativeRequest{Operation: azureResourcesOperation, Region: "eastasia"}
+	if _, err := adapter.NativeRead(t.Context(), req); err != nil || !strings.Contains(fmt.Sprint(graphBody["query"]), "location =~ 'eastasia'") {
+		t.Errorf("regional inventory query = %v, err=%v", graphBody["query"], err)
+	}
+	req.Params = map[string]any{"location": "westus"}
+	if _, err := adapter.NativeRead(t.Context(), req); !shared.HasProviderErrorCode(err, "invalid_parameter") {
+		t.Errorf("conflicting inventory locations: %v", err)
+	}
+	for _, tc := range []struct {
+		metadata, token string
+		incomplete      bool
+	}{
+		{`"resultTruncated":"true"`, "", true},
+		{`"resultTruncated":true`, "", true},
+		{`"totalRecords":2`, "", true},
+		{`"totalRecords":2,"$skipToken":"next"`, "", false},
+		{`"totalRecords":2,"resultTruncated":"false"`, "next", false},
+	} {
+		graphReply = `{"data":[{"id":"vm","subscriptionId":"sub-1","type":"microsoft.compute/virtualmachines"}],` + tc.metadata + `}`
+		page, err := adapter.Query(t.Context(), provider.QueryRequest{Source: model.SourceResources, PageToken: tc.token})
+		if err != nil || len(page.Rows) != 1 || (page.Incomplete != nil) != tc.incomplete || page.Incomplete != nil && page.Incomplete.Code != "upstream_result_limit" {
+			t.Errorf("metadata %s, token %q: page %+v, err %v", tc.metadata, tc.token, page, err)
+		}
 	}
 }
 

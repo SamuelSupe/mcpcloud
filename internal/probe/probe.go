@@ -123,19 +123,16 @@ func (r *Runner) Run(ctx context.Context, profiles []string) (Report, error) {
 	}
 	if len(profiles) <= 1 || limit == 1 {
 		for i, name := range profiles {
-			adapter, _ := r.registry.Get(name)
-			results[i] = r.probeProfile(ctx, probeID, adapter, observedAt)
+			results[i] = r.probeProfile(ctx, probeID, name, observedAt)
 		}
 	} else {
 		sem := make(chan struct{}, min(limit, len(profiles)))
 		var wg sync.WaitGroup
 		for i, name := range profiles {
-			i, name := i, name
+			sem <- struct{}{}
 			wg.Go(func() {
-				sem <- struct{}{}
 				defer func() { <-sem }()
-				adapter, _ := r.registry.Get(name)
-				results[i] = r.probeProfile(ctx, probeID, adapter, observedAt)
+				results[i] = r.probeProfile(ctx, probeID, name, observedAt)
 			})
 		}
 		wg.Wait()
@@ -161,12 +158,26 @@ func (r *Runner) Run(ctx context.Context, profiles []string) (Report, error) {
 	return report, nil
 }
 
-func (r *Runner) probeProfile(ctx context.Context, probeID string, adapter provider.Adapter, observedAt time.Time) ProfileResult {
-	result := ProfileResult{
-		Profile: adapter.Profile(), Provider: adapter.Provider(), Status: StatusNotReady,
-		IdentityStatus: "unverified", ObservedAt: observedAt,
-		Capabilities: capabilityStatuses(adapter.Capabilities()),
+func (r *Runner) probeProfile(ctx context.Context, probeID, name string, observedAt time.Time) (result ProfileResult) {
+	result = ProfileResult{Profile: name, Status: StatusNotReady, IdentityStatus: "unverified", ObservedAt: observedAt}
+	// A panic in an adapter worker cannot be recovered by the HTTP handler.
+	defer func() {
+		if recover() != nil {
+			result.Status = StatusNotReady
+			result.ScopeVerified = false
+			result.Error = &SafeError{Code: "internal_error", Operation: result.Operation}
+			if result.Authenticated {
+				result.IdentityStatus = "authenticated_probe_failed"
+			}
+		}
+	}()
+	adapter, _ := r.registry.Get(name)
+	result.Provider = adapter.Provider()
+	if err := ctx.Err(); err != nil {
+		result.Error = safeError(err, "")
+		return result
 	}
+	result.Capabilities = capabilityStatuses(adapter.Capabilities())
 	readiness := adapter.Readiness(ctx)
 	result.DeclaredScopes = declaredScopes(readiness.Scopes)
 	if !readiness.Ready {
@@ -187,7 +198,11 @@ func (r *Runner) probeProfile(ctx context.Context, probeID string, adapter provi
 		result.Region = region
 		request := provider.NativeRequest{Operation: operation.Name, Region: region, Limit: pageSize}
 		for pageNumber := 0; pageNumber < probeMaxPages; pageNumber++ {
-			page, err := r.reader.NativeReadWithID(ctx, probeID, adapter.Profile(), request)
+			var page provider.Page
+			err := ctx.Err()
+			if err == nil {
+				page, err = r.reader.NativeReadWithID(ctx, probeID, name, request)
+			}
 			if err != nil {
 				result.Error = safeError(err, operation.Name)
 				if result.Authenticated {

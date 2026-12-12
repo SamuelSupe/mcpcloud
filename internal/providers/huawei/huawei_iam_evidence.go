@@ -2,6 +2,7 @@ package huawei
 
 import (
 	"context"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
@@ -18,13 +19,13 @@ const huaweiIAMPolicyOperation = "huawei.iam.get_policy_version_evidence"
 
 const huaweiIAMAuthorizationSchemaOperation = "huawei.iam.get_authorization_schema"
 
-var huaweiPolicyID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+var huaweiPolicyID = lazyregexp.New(`^[A-Za-z0-9-]{1,64}$`)
 
 var huaweiPolicyVersionID = regexp.MustCompile(`^v[0-9]{1,20}$`)
 
-var huaweiPolicyName = regexp.MustCompile(`^[A-Za-z0-9_+=.@-]{1,128}$`)
+var huaweiPolicyName = lazyregexp.New(`^[A-Za-z0-9_+=.@-]{1,128}$`)
 
-var huaweiAuthorizationService = regexp.MustCompile(`^[A-Za-z0-9-]{1,56}$`)
+var huaweiAuthorizationService = lazyregexp.New(`^[A-Za-z0-9-]{1,56}$`)
 
 func huaweiIAMOperations() []provider.Operation {
 	version := shared.Operation(huaweiIAMPolicyOperation, model.ProviderHuawei, "iam", "Read normalized IAM V5 statements for one identity policy version and verify its owner", shared.DetailParameters("policy_id"))
@@ -70,7 +71,6 @@ func (a *huaweiAdapter) readIAMEvidence(ctx context.Context, req provider.Native
 	}
 	credential.DomainId = account
 	cfg := huaweiHTTPConfig(ctx)
-	cfg.WithHttpRoundTripper(huaweiRDSRequestTransport{ctx})
 	stsClient, err := sts.StsClientBuilder().WithRegion(reg).WithCredentialsType("global.Credentials").WithCredential(credential).WithHttpConfig(cfg).SafeBuild()
 	if err != nil {
 		return provider.Page{}, huaweiScopedReadError(ctx, op.Name, "STS caller identity", err)

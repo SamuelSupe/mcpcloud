@@ -17,6 +17,7 @@ func TestVolcengineCostsRequestDailyBillsAndNormalizeRegions(t *testing.T) {
 	t.Setenv("MCP_TEST_VOLC_SECRET", "secret")
 	previous := http.DefaultClient
 	t.Cleanup(func() { http.DefaultClient = previous })
+	emptyPage := false
 	http.DefaultClient = &http.Client{Transport: shared.ProviderTestRoundTripper(func(req *http.Request) (*http.Response, error) {
 		var body map[string]any
 		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
@@ -25,12 +26,16 @@ func TestVolcengineCostsRequestDailyBillsAndNormalizeRegions(t *testing.T) {
 		if body["GroupPeriod"] != float64(1) || body["BillPeriod"] != "2026-09" || body["Offset"] != float64(0) {
 			t.Errorf("unexpected billing parameters: %v", body)
 		}
+		if emptyPage {
+			return shared.ProviderTestHTTPResponse(req, `{"Result":{"Total":3,"List":[]}}`), nil
+		}
 		return shared.ProviderTestHTTPResponse(req, `{"Result":{"Total":3,"List":[{"ExpenseDate":"2026-09-05","OwnerID":"2118159236","RegionCode":"R000310","Region":"华东2（上海）","PretaxAmount":"12.50","Currency":"CNY","Product":"ECS","BillDetailId":"daily-1"},{"ExpenseDate":"2026-09-01","OwnerID":"2118159236","RegionCode":"R000305","PretaxAmount":"9","Currency":"CNY","Product":"ECS","BillDetailId":"outside-range"}]}}`), nil
 	})}
 	adapter := &volcengineAdapter{name: "test", profile: config.Profile{Credential: config.Credential{Source: "env", Env: map[string]string{"VOLCENGINE_ACCESS_KEY_ID": "MCP_TEST_VOLC_ACCESS", "VOLCENGINE_SECRET_ACCESS_KEY": "MCP_TEST_VOLC_SECRET"}}, Regions: []string{"cn-beijing", "cn-shanghai"}}}
 	start := time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC)
 	end := start.Add(48 * time.Hour)
-	page, err := adapter.Query(context.Background(), provider.QueryRequest{Source: model.SourceCosts, Accounts: []string{"2118159236"}, Start: &start, End: &end, Limit: 2})
+	req := provider.QueryRequest{Source: model.SourceCosts, Accounts: []string{"2118159236"}, Start: &start, End: &end, Limit: 10}
+	page, err := adapter.Query(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +44,11 @@ func TestVolcengineCostsRequestDailyBillsAndNormalizeRegions(t *testing.T) {
 	}
 	cursor, err := shared.DecodePeriodCursor(page.NextToken)
 	if err != nil || cursor.Offset != 2 || cursor.Period != "2026-09" || page.Scanned != 2 {
-		t.Fatalf("wrong pagination: %+v, %v", page, err)
+		t.Errorf("wrong pagination: %+v, %v", page, err)
+	}
+	emptyPage = true
+	if _, err := adapter.Query(t.Context(), req); !shared.HasProviderErrorCode(err, "invalid_provider_response") {
+		t.Fatalf("accepted an empty page with records outstanding: %v", err)
 	}
 }
 

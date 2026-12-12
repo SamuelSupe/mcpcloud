@@ -3,6 +3,7 @@ package tencent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
@@ -13,6 +14,36 @@ import (
 	"testing"
 	"time"
 )
+
+func TestTencentMetricPagesPreserveSubsecondBoundsAndMissingValues(t *testing.T) {
+	t.Setenv("TENCENTCLOUD_SECRET_ID", "test-id")
+	t.Setenv("TENCENTCLOUD_SECRET_KEY", "test-key")
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	start := time.Date(2026, 9, 10, 0, 0, 0, 500000000, time.UTC)
+	end := start.Add(2 * time.Minute)
+	body := fmt.Sprintf(`{"Response":{"DataPoints":[{"Timestamps":[%d,%d],"Values":[1,2]}]}}`, start.Unix()+60, start.Unix()+120)
+	http.DefaultTransport = shared.ProviderTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+		return shared.ProviderTestHTTPResponse(r, body), nil
+	})
+	a := &tencentAdapter{name: "test", profile: config.Profile{Credential: config.Credential{Source: "env"}, Scopes: config.Scopes{Accounts: []string{"123"}}}}
+	req := provider.QueryRequest{Region: "ap-jakarta", Metrics: []string{"QCE/CVM::CpuUsage?InstanceId=ins-test"}, Start: &start, End: &end, Step: time.Minute, Limit: 1}
+	for i := 1; i <= 2; i++ {
+		p, err := a.queryMetrics(t.Context(), req)
+		if err != nil || len(p.Rows) != 1 || p.Rows[0]["value"] != float64(i) || (p.NextToken != "") != (i == 1) {
+			t.Errorf("page %d returned %d points, hasNext=%t, error=%v", i, len(p.Rows), p.NextToken != "", err)
+		}
+		req.PageToken = p.NextToken
+	}
+	req.PageToken, req.Limit = "", 2
+	for _, values := range []string{"[0,null]", "[0]"} {
+		body = fmt.Sprintf(`{"Response":{"DataPoints":[{"Timestamps":[%d,%d],"AvgValues":%s}]}}`, start.Unix()+60, start.Unix()+120, values)
+		p, err := a.queryMetrics(t.Context(), req)
+		if err != nil || len(p.Rows) != 1 || p.Rows[0]["value"] != 0.0 || p.Incomplete == nil {
+			t.Errorf("values %s returned %d points, incomplete=%v, error=%v", values, len(p.Rows), p.Incomplete, err)
+		}
+	}
+}
 
 func TestTencentNetworkMetricStatistics(t *testing.T) {
 	t.Setenv("TENCENTCLOUD_SECRET_ID", "test-id")

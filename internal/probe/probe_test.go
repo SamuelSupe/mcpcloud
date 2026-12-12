@@ -273,6 +273,33 @@ func TestRunnerRejectsUnknownAndDuplicateProfilesWithoutNativeCalls(t *testing.T
 	}
 }
 
+type failingReadinessAdapter struct{ *probeTestAdapter }
+
+func (a failingReadinessAdapter) Readiness(context.Context) model.ProfileStatus {
+	panic("test adapter failed")
+}
+
+func TestRunnerIsolatesReadinessPanics(t *testing.T) {
+	good := newProbeTestAdapter("good", model.ProviderAWS, "account", "account-1")
+	bad := failingReadinessAdapter{newProbeTestAdapter("bad", model.ProviderGCP, "project", "project-1")}
+	runner, reader := newProbeTestRunner(t, bad, good)
+	reader.responses["good"] = struct {
+		page provider.Page
+		err  error
+	}{page: provider.Page{Rows: []map[string]any{{"scope": map[string]any{"account_id": "account-1"}}}}}
+	for _, concurrency := range []int{1, 2} {
+		runner.SetConcurrency(concurrency)
+		report, err := runner.Run(t.Context(), []string{"good", "bad"})
+		if err != nil || report.Status != StatusDegraded || len(report.Profiles) != 2 || report.Profiles[1].Status != StatusReady {
+			t.Fatalf("concurrency=%d: report=%+v, err=%v", concurrency, report, err)
+		}
+		failed := report.Profiles[0]
+		if failed.Profile != "bad" || failed.Provider != model.ProviderGCP || failed.Status != StatusNotReady || failed.Error == nil || failed.Error.Code != "internal_error" {
+			t.Fatalf("failed profile = %+v", failed)
+		}
+	}
+}
+
 func TestRunnerReportsPartialAllFailuresAndCancellationSafely(t *testing.T) {
 	aws := newProbeTestAdapter("aws-prod", model.ProviderAWS, "account", "account-1")
 	gcp := newProbeTestAdapter("gcp-prod", model.ProviderGCP, "project", "project-1")
@@ -312,9 +339,13 @@ func TestRunnerReportsPartialAllFailuresAndCancellationSafely(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+	before := len(reader.snapshotCalls())
 	canceled, err := runner.Run(ctx, []string{"aws-prod"})
 	if err != nil || canceled.Status != StatusNotReady || canceled.Profiles[0].Error == nil || canceled.Profiles[0].Error.Code != "canceled" {
 		t.Fatalf("canceled report = (%#v, %v), want safe canceled result", canceled, err)
+	}
+	if len(reader.snapshotCalls()) != before {
+		t.Fatal("started an inventory request after cancellation")
 	}
 }
 

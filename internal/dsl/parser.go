@@ -14,7 +14,7 @@ func Parse(input string, now time.Time) (Query, error) {
 	if len(input) > 64<<10 {
 		return Query{}, fmt.Errorf("query exceeds 64 KiB")
 	}
-	segments, err := splitPipeline(input)
+	segments, err := splitTopLevel(input, "|")
 	if err != nil {
 		return Query{}, err
 	}
@@ -113,7 +113,7 @@ func validSource(s model.Source) bool {
 	return false
 }
 
-func splitPipeline(input string) ([]string, error) {
+func splitTopLevel(input, delimiter string) ([]string, error) {
 	var parts []string
 	start, depth := 0, 0
 	var quote rune
@@ -143,10 +143,10 @@ func splitPipeline(input string) ([]string, error) {
 			if depth < 0 {
 				return nil, fmt.Errorf("unbalanced delimiter")
 			}
-		case '|':
-			if depth == 0 {
+		default:
+			if depth == 0 && i >= start && strings.HasPrefix(input[i:], delimiter) {
 				parts = append(parts, strings.TrimSpace(input[start:i]))
-				start = i + 1
+				start = i + len(delimiter)
 			}
 		}
 	}
@@ -265,18 +265,17 @@ func parseSort(rest string) ([]SortField, error) {
 	}
 	result := make([]SortField, 0, len(items))
 	for _, item := range items {
-		parts := strings.Fields(item)
-		if len(parts) == 0 || len(parts) > 2 || !FieldAllowed(parts[0]) {
-			return nil, fmt.Errorf("invalid sort expression %q", item)
+		field, direction := item, "asc"
+		if i := strings.LastIndexFunc(item, unicode.IsSpace); i >= 0 && !strings.HasSuffix(item, "]") {
+			field, direction = strings.TrimSpace(item[:i]), strings.ToLower(strings.TrimSpace(item[i:]))
 		}
-		direction := "asc"
-		if len(parts) == 2 {
-			direction = strings.ToLower(parts[1])
+		if !FieldAllowed(field) {
+			return nil, fmt.Errorf("invalid sort expression %q", item)
 		}
 		if direction != "asc" && direction != "desc" {
 			return nil, fmt.Errorf("sort direction must be asc or desc")
 		}
-		result = append(result, SortField{Field: parts[0], Direction: direction})
+		result = append(result, SortField{Field: field, Direction: direction})
 	}
 	return result, nil
 }
@@ -327,7 +326,13 @@ func parseTime(value string) (time.Time, error) {
 }
 
 func parseSummarize(rest string) ([]Aggregate, []string, error) {
-	parts := strings.SplitN(rest, " by ", 2)
+	parts, err := splitTopLevel(rest, " by ")
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(parts) > 2 {
+		return nil, nil, fmt.Errorf("summarize supports one by clause")
+	}
 	aggParts, err := splitComma(parts[0])
 	if err != nil {
 		return nil, nil, err
@@ -336,7 +341,7 @@ func parseSummarize(rest string) ([]Aggregate, []string, error) {
 	aliases := map[string]bool{}
 	for _, item := range aggParts {
 		item = strings.TrimSpace(item)
-		open, close := strings.Index(item, "("), strings.Index(item, ")")
+		open, close := strings.Index(item, "("), strings.LastIndex(item, ")")
 		if open <= 0 || close < open || strings.TrimSpace(item[close+1:]) != "" {
 			return nil, nil, fmt.Errorf("invalid aggregate %q", item)
 		}
@@ -384,56 +389,21 @@ func sanitizeAlias(field string) string {
 }
 
 func splitComma(input string) ([]string, error) {
-	var parts []string
-	start, depth := 0, 0
-	var quote rune
-	escaped := false
-	for i, r := range input {
-		if quote != 0 {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if r == '\\' {
-				escaped = true
-				continue
-			}
-			if r == quote {
-				quote = 0
-			}
+	parts, err := splitTopLevel(input, ",")
+	if err != nil {
+		return nil, err
+	}
+	for i, part := range parts {
+		if part != "" {
 			continue
 		}
-		switch r {
-		case '\'', '"':
-			quote = r
-		case '(', '[':
-			depth++
-		case ')', ']':
-			depth--
-		case ',':
-			if depth == 0 {
-				item := strings.TrimSpace(input[start:i])
-				if item == "" {
-					return nil, fmt.Errorf("empty comma-separated item")
-				}
-				parts = append(parts, item)
-				start = i + 1
-			}
+		if len(parts) == 1 {
+			return nil, fmt.Errorf("at least one item is required")
 		}
-		if depth < 0 {
-			return nil, fmt.Errorf("unbalanced delimiter")
-		}
-	}
-	if quote != 0 || depth != 0 {
-		return nil, fmt.Errorf("unterminated quote or delimiter")
-	}
-	last := strings.TrimSpace(input[start:])
-	if last == "" {
-		if len(parts) > 0 {
+		if i == len(parts)-1 {
 			return nil, fmt.Errorf("trailing comma is not allowed")
 		}
-		return nil, fmt.Errorf("at least one item is required")
+		return nil, fmt.Errorf("empty comma-separated item")
 	}
-	parts = append(parts, last)
 	return parts, nil
 }

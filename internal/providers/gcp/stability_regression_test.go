@@ -25,6 +25,32 @@ func writeTestGCPServiceAccount(t *testing.T) string {
 	return path
 }
 
+func TestMonitoringPreservesLargeIntegersAndSurfacesIncompleteResults(t *testing.T) {
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", writeTestGCPServiceAccount(t))
+	prev := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prev })
+	http.DefaultTransport = shared.ProviderTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "oauth2.googleapis.com" {
+			return shared.ProviderTestHTTPResponse(r, `{"access_token":"tok","token_type":"Bearer","expires_in":3600}`), nil
+		}
+		return shared.ProviderTestHTTPResponse(r, `{"unit":"By","executionErrors":[{"code":13}],"timeSeries":[{"points":[
+			{"interval":{"endTime":"2026-09-01T00:01:00Z"},"value":{"int64Value":"9007199254740993"}}]}]}`), nil
+	})
+	a := newGCPAdapter("metrics", config.Profile{Credential: config.Credential{Source: "env"}, Scopes: config.Scopes{Projects: []string{"test-project"}}})
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	page, err := a.Query(t.Context(), provider.QueryRequest{Source: model.SourceMetrics, Start: &start, End: &end, Metrics: []string{"custom.googleapis.com/bytes"}})
+	if err != nil || len(page.Rows) != 1 || page.Incomplete == nil || page.Incomplete.Code != "incomplete_metrics" {
+		t.Errorf("incomplete metric response: %+v, %v", page, err)
+	}
+	if len(page.Rows) == 1 {
+		raw, err := json.Marshal(page.Rows[0]["value"])
+		if err != nil || string(raw) != "9007199254740993" || page.Rows[0]["unit"] != "By" {
+			t.Errorf("lost metric precision or unit: %s, %v", raw, page.Rows[0]["unit"])
+		}
+	}
+}
+
 func TestGCPConcurrentHTTPClientNoRedirectRace(t *testing.T) {
 	prev := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = prev })

@@ -4,11 +4,14 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -24,6 +27,88 @@ func TestCommonResourceNormalizationKeepsStableFieldsAndClassifiesKinds(t *testi
 	}
 	if row["native"].(map[string]any)["resource_type"] != "AWS::EC2::Instance" {
 		t.Fatalf("baseRow() native = %#v, want stable resource type", row["native"])
+	}
+}
+
+func TestInventoryKindsIncludeProviderSpecificResources(t *testing.T) {
+	for _, tc := range []struct {
+		cloud  model.Provider
+		source model.Source
+		kind   string
+	}{
+		{model.ProviderAWS, model.SourceResources, "network_interface"},
+		{model.ProviderAWS, model.SourceResources, "nat_gateway"},
+		{model.ProviderAWS, model.SourceResources, "group"},
+		{model.ProviderAWS, model.SourceIAM, "group"},
+		{model.ProviderAzure, model.SourceResources, "container"},
+		{model.ProviderTencent, model.SourceResources, "nat_gateway"},
+	} {
+		if !slices.Contains(provider.CoreKinds, tc.kind) {
+			t.Errorf("schema does not accept %s", tc.kind)
+		}
+		for _, capabilities := range [][]provider.Capability{provider.BaselineCapabilities(), shared.Capabilities(tc.cloud, "list", "", "", config.Profile{})} {
+			found := slices.ContainsFunc(capabilities, func(c provider.Capability) bool {
+				return c.Provider == tc.cloud && c.Source == tc.source && slices.Contains(c.Kinds, tc.kind)
+			})
+			if !found {
+				t.Errorf("%s capabilities for %s omit %s", tc.source, tc.cloud, tc.kind)
+			}
+		}
+	}
+}
+
+func TestNativeInventoryPassesRegionToGlobalSearch(t *testing.T) {
+	t.Setenv("ALIBABA_CLOUD_ACCESS_KEY_ID", "test-id")
+	t.Setenv("ALIBABA_CLOUD_ACCESS_KEY_SECRET", "test-secret")
+	t.Setenv("TENCENTCLOUD_SECRET_ID", "test-id")
+	t.Setenv("TENCENTCLOUD_SECRET_KEY", "test-key")
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	for _, tc := range []struct {
+		cloud         model.Provider
+		region, other string
+	}{
+		{model.ProviderAlibaba, "cn-shanghai", "cn-hangzhou"},
+		{model.ProviderTencent, "ap-shanghai", "ap-guangzhou"},
+	} {
+		p := config.Profile{Provider: tc.cloud, Credential: config.Credential{Source: "env"}, Regions: []string{tc.other, tc.region}}
+		a, err := provider.NewAdapter("test", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var region string
+		var calls int
+		http.DefaultTransport = shared.ProviderTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if tc.cloud == model.ProviderAlibaba {
+				if r.FormValue("Filter.1.Key") == "RegionId" {
+					region = r.FormValue("Filter.1.Value.1")
+				}
+				return shared.ProviderTestHTTPResponse(r, `{"Resources":[],"NextToken":"next"}`), nil
+			}
+			var body struct {
+				Filters []struct {
+					Key    string
+					Values []string
+				}
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				return nil, err
+			}
+			if len(body.Filters) == 1 && body.Filters[0].Key == "RegionCode" && len(body.Filters[0].Values) == 1 {
+				region = body.Filters[0].Values[0]
+			}
+			return shared.ProviderTestHTTPResponse(r, `{"Response":{"Resources":[],"NextToken":"next"}}`), nil
+		})
+		req := provider.NativeRequest{Region: tc.region, Operation: string(tc.cloud) + ".compute.list_instances"}
+		page, err := a.NativeRead(t.Context(), req)
+		if err != nil || page.NextToken != "next" || region != tc.region {
+			t.Errorf("%s region=%q next=%q, err=%v", tc.cloud, region, page.NextToken, err)
+		}
+		req.Params = map[string]any{"region": tc.other}
+		if _, err := a.NativeRead(t.Context(), req); !shared.HasProviderErrorCode(err, "invalid_parameter") || calls != 1 {
+			t.Errorf("%s conflicting regions: calls=%d err=%v", tc.cloud, calls, err)
+		}
 	}
 }
 
@@ -144,7 +229,10 @@ func TestMetricAndCostRowsUseProviderScopeIdentifiers(t *testing.T) {
 				t.Fatalf("metricRow() populated forbidden scope key %q: %#v", tt.metricForbid, metricScope)
 			}
 
-			cost := shared.CostRow(tt.provider, "profile", "cost-1", "2026-08-25", tt.costScope, "service", "region-1", "1", "USD")
+			cost, err := shared.CostRow(tt.provider, "profile", "cost-1", "2026-08-25", tt.costScope, "service", "region-1", "1", "USD")
+			if err != nil {
+				t.Fatal(err)
+			}
 			costScope, ok := cost["scope"].(map[string]any)
 			if !ok {
 				t.Fatalf("costRow() scope = %#v, want map", cost["scope"])

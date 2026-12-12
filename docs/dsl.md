@@ -2,6 +2,8 @@
 
 The DSL is intentionally small. It lets an MCP client ask the same question of multiple cloud profiles without passing an SDK action, URL, or provider-native query string.
 
+When using [the example configuration](../examples/config.example.yaml), add the relevant domains to each selected profile’s `services` list before running the examples. Cluster, database, audit, metric, and billing queries use `kubernetes`, `database`, `logging`, `monitoring`, and `cost`, respectively. The example enables `compute`, `storage`, `network`, and `iam` by default.
+
 ## Sources and stages
 
 The first token selects one source:
@@ -49,6 +51,8 @@ resources
 
 `scope.account_id` is available when a provider exposes it. Scope selectors currently use `profile`, `provider`, `account`, and `region`; each clause uses `in (...)`. Field availability is resource-kind and provider dependent; use `cloud_schema` or `cloud_explain` rather than assuming every provider has every field.
 
+Use either `scope region in ("*")` or a list of exact regions. Combining the wildcard and a named region in one scope is rejected because the targets can overlap.
+
 ### Native field contract
 
 `native.*` is a controlled projection/filter namespace, not a raw SDK response. A query must contain `| include native` before `native.*` may appear in `fields`, `where`, `sort`, or `summarize` (including aggregate inputs and `by` keys). Every native field name must be present in `cloud_schema.native_fields`, which is generated from the same shared `model.NativeFields` allow-list used by DSL validation. Allow-listed native metadata is optional: a provider may omit a field on an individual inventory row, and that absence is not permission to inspect the raw SDK response. Unknown names or unapproved paths such as `native.password`, `native.unknown`, or `native.foo.bar` are rejected during parse/validation; the server never falls back to serializing an unlisted provider field. Without `include native`, any native reference is rejected even if the name is otherwise allow-listed.
@@ -62,13 +66,17 @@ resources
 - Metrics-only fields are `metric`, `timestamp`, `value`, `unit`, and `dimensions`.
 - Costs-only fields are `date`, `amount`, and `currency`.
 
+Nested lookups are supported on `scope`, `tags`, `attributes`, `native`, `dimensions`, and IAM `condition`. Paths through scalar columns such as `region.name` and `amount.total` are invalid.
+
 The source-specific lists apply to `fields`, `where`, `sort`, and `summarize` group keys or aggregate inputs. A cross-source reference such as `resources | fields amount` or `costs | where metric == "cpu"` is rejected during parse/validation, even though both names remain visible in the global `cloud_schema.fields` directory. Use the source capability metadata and `cloud_explain` to determine which directory entries are applicable to a query.
 
 Aggregate input types are deliberately narrow: `sum`, `avg`, `min`, and `max` accept only `value`, `amount`, `attributes.*`, or allow-listed `native.*` fields; `count` accepts `*` or any field allowed for the selected source. Native aggregate inputs still require `include native` and the shared native allow-list. For example, `avg(value)` is a metrics aggregate, while `sum(amount)` is a costs aggregate; using either source-specific field under another source is rejected before execution.
 
 For finite numeric inputs, `sum`, `min`, and `max` retain the decimal value supplied by the adapter. A terminating average is exact. A repeating average is rounded to the nearest float64. A non-finite amount or an aggregate outside the supported finite float64 range produces `invalid_provider_response`. When an upstream SDK supplies only a floating-point value, its precision limits the input.
 
-Quoted map keys preserve literal dots. For example, `tags["app.kubernetes.io/name"]` reads the single tag named `app.kubernetes.io/name` in a filter, projection or group key.
+A query with `summarize` sorts and projects the aggregate result. Its `sort` and `fields` stages can use group keys and generated columns such as `count`, `count_id`, and `sum_amount`. For example, `resources | summarize count() by region | sort count desc | fields region, count` is valid. Adding `id` to that projection is an error. Aggregate outputs cannot be inputs to `where`, grouping, or another aggregate.
+
+Quoted map keys preserve literal dots, spaces, delimiters and escaped quotes. For example, `tags["app.kubernetes.io/name"]` reads a single tag. Use the same key expression for grouping and sorting, as in `resources | summarize count() by tags["cost center"] | sort tags["cost center"] asc`. If you group by the entire `tags` map, you can project individual keys from that map.
 
 ## Predicates
 
@@ -78,7 +86,7 @@ Examples:
 
 ```text
 resources
-| scope provider in ("aws"), region in ("ap-southeast-1", "us-east-1")
+| scope provider in ("aws"), region in ("ap-southeast-1")
 | where tags["environment"] exists and name starts_with "prod-"
 | fields provider, region, id, name
 | limit 50
@@ -86,9 +94,11 @@ resources
 
 Numeric comparisons distinguish adjacent integers above 2^53. Quoted identifiers retain their spelling in equality and `in` predicates, including leading zeroes. Multiple `where` stages are combined with `and`; `explain` shows each stage in parentheses when combining them.
 
-String literals use double quotes. Scalar literals are validated by the parser; timestamps are accepted in the `range` stage as RFC3339 or `YYYY-MM-DD`. Account/project/subscription scope selects the provider target and remains constrained by the profile allow-list. Region handling is source/provider-specific: Azure subscription metrics require an exact region and pass it as the API's required `region` parameter; GCP IAM/metrics calls are global for their selected scope and do not fan out by region; and all cost connectors make one global/account/project-level call per expanded target, then apply an explicit DSL region scope locally to normalized rows. In the current engine, `where` predicates are evaluated locally against normalized rows (and `cloud_explain` reports them as residual filters), subject to the server scan limit.
+String literals use double quotes. Scalar literals are validated by the parser; timestamps are accepted in the `range` stage as RFC3339 or `YYYY-MM-DD`. Account/project/subscription scope selects the provider target and remains constrained by the profile allow-list. Region handling is source/provider-specific: Azure subscription metrics require an exact region and pass it as the API's required `region` parameter; GCP IAM/metrics calls are global for their selected scope and do not fan out by region; and all cost connectors make one potentially paginated billing query per expanded target, then apply an explicit DSL region scope locally to normalized rows. In the current engine, `where` predicates are evaluated locally against normalized rows (and `cloud_explain` reports them as residual filters), subject to the server scan limit.
 
 ## Metrics and costs
+
+Check the profile's `services` filter before using the examples below. Include `monitoring` to see all selected metrics and `cost` to see all selected charges. The inventory-only service list in `config.example.yaml` excludes those domains by default. The filter also accepts individual service names. An empty filtered result does not establish zero usage or spend.
 
 `metrics` and `costs` are implemented as read-only provider connectors and are DSL-only sources. They are not registered `cloud_native_read` operations, and the 63 product-level native operations do not expose metric or billing APIs. Their capability entries describe the connector and configuration state; they do not prove that the selected profile has credentials, permissions, enabled services, or data. Use `cloud_schema` and `cloud_explain` before executing a query.
 
@@ -108,11 +118,13 @@ Metric target and region semantics are separate from selector syntax. Azure subs
 
 Dimension names and values are single URL-query pairs. A dimension name is a strict ASCII selector identifier matching `[A-Za-z0-9][A-Za-z0-9._/-]{0,127}`. The parser URL-decodes each value before validation; the decoded literal must be non-empty, at most 256 bytes, have no leading or trailing whitespace, and contain no control characters. Values may therefore contain ARN/URI punctuation such as `:` (for example, encode the colon as `%3A` in the selector when needed). The parser accepts up to 16 dimensions per selector. A metric query must contain an exact `metric == "selector"` predicate, or a finite `metric in ("selector-a", "selector-b")` predicate on every OR branch. At most 20 selectors are allowed per query. Registered provider constructors receive dimensions as structured SDK fields/maps or correctly escaped provider filter values; these literals are never treated as an original-provider query string or query injection.
 
-Metric queries require `range`; the maximum range is 31 days. `step` is optional and defaults to the provider adapter's five-minute interval; the DSL minimum is one minute and it cannot exceed the requested range. Provider APIs may apply a stricter service-specific period or page limit. Normalized metric rows expose `metric`, `timestamp`, `value`, `unit`, and `dimensions` in addition to the common result fields.
+Metric queries require `range` and support up to 31 days. The default `step` is five minutes. An explicit step cannot exceed the range and is normally at least one minute. A query scoped to `provider in ("tencent")` also accepts `5s` or `10s`. Provider APIs can impose stricter limits. Normalized metric rows expose `metric`, `timestamp`, `value`, `unit`, and `dimensions`.
+
+Huawei, Tencent and Volcengine divide large reads into time windows. Each window includes its exact start and excludes its end, even when the provider rounds request timestamps. A boundary point belongs to the next window. The adapters preserve valid observations when a provider reports partial data. Check `errors` before using a subtotal. Invalid samples are excluded, and an incomplete terminal page with no usable points fails the read. An empty series from a successful API response remains valid.
 
 ```text
 metrics
-| scope profile in ("aws-prod", "gcp-prod")
+| scope profile in ("aws-prod")
 | range "2026-08-01T00:00:00Z" to "2026-08-02T00:00:00Z"
 | where metric == "AWS/EC2::CPUUtilization?InstanceId=i-0123456789abcdef0"
 | step 1h
@@ -140,7 +152,9 @@ costs
 | sort provider asc, currency asc
 ```
 
-Cost queries require `range`; the maximum range is 400 days. Cost rows expose `date`, `amount`, and `currency`, with amount preserved in the provider-reported currency. The engine rejects a non-count amount aggregate unless `currency` is included in the grouping and never performs implicit exchange-rate conversion. Cost connectors issue one global/account/project-level API call per expanded target rather than one call per region. A DSL `scope region` therefore filters returned cost rows locally; it is not a promise that the provider cost API receives a region filter. Tencent's cost API does not return a currency, so its profile must declare `options.billing_currency`; that declaration is attached to normalized rows and is not inferred from the API.
+Cost queries require `range`; the maximum range is 400 days. Cost rows expose `date`, `amount`, and `currency`, with amount preserved in the provider-reported currency. The engine rejects a non-count amount aggregate unless `currency` is included in the grouping and never performs implicit exchange-rate conversion. Cost connectors issue one billing query per expanded target, without regional fan-out. A query can span multiple API requests. A DSL `scope region` therefore filters returned cost rows locally; it is not a promise that the provider cost API receives a region filter. Tencent's cost API does not return a currency, so its profile must declare `options.billing_currency`; that declaration is attached to normalized rows and is not inferred from the API.
+
+All billing rows require a valid date, a finite amount and a currency. Providers normalize the billing date to `YYYY-MM-DD` before grouping. AWS monthly results use the period start. Azure Cost Management can return HTTP 204 for a valid empty result. A response with a missing rows array or invalid usage date fails the affected read. Huawei and Volcengine advance billing offsets by the number of upstream entries received, before local filtering.
 
 GCP costs read a user-prepared standard Billing Export table through the BigQuery query API. Set `options.billing_table` to `project.dataset.table` and configure `scopes.projects` or a project-level `options.asset_scope`; every query filters `project.id` to that project. Organization- and folder-only profiles cannot query costs. `billing_project` and `billing_location` are optional query-job settings. The service does not enable Billing Export, create datasets, or write billing data. See [configuration](configuration.md) and [permissions](permissions.md) for the required read-only setup. Huawei's `options.billing_site` is required and explicitly selects the `china` or `intl` BSS endpoint; omission is `not_configured` in capabilities and `capability_unavailable` for a cost query. Tencent costs additionally require exactly one `scopes.accounts` entry and the declared `options.billing_currency`.
 
@@ -150,7 +164,7 @@ GCP costs read a user-prepared standard Billing Export table through the BigQuer
 
 ```text
 network_rules
-| scope profile in ("aws-prod"), region in ("us-east-1")
+| scope profile in ("aws-prod"), region in ("ap-southeast-1")
 | where attributes.direction == "ingress" and attributes.action == "allow" and attributes.enabled == true and attributes.any_source_address == true
 | where attributes.protocol == "all" or (attributes.protocol == "tcp" and attributes.port_from <= 22 and attributes.port_to >= 22)
 | fields id, scope.account_id, region, attributes.group_id, attributes.peer_cidr, attributes.protocol, attributes.port_from, attributes.port_to
@@ -288,8 +302,8 @@ Alibaba ACK uses `alibaba.cs.get_control_plane_posture` to read the cluster's bo
 
 ```sh
 cloudinquire schema --provider alibaba --source resources --kind cluster
-cloudinquire query --config config.yaml 'resources | scope profile in ("ack-prod", "cce-prod", "tke-prod") | include posture | where kind == "cluster" | fields provider, id, attributes.posture.secrets_encryption_key_manager, attributes.evidence.posture.secrets_encryption_key_manager'
-cloudinquire native-read --config config.yaml --profile ack-prod --region cn-hangzhou --operation alibaba.cs.get_control_plane_posture --params '{"cluster_id":"REPLACE_WITH_CLUSTER_ID"}'
+cloudinquire query --config config.yaml 'resources | scope profile in ("alibaba-prod", "huawei-prod", "tencent-prod") | include posture | where kind == "cluster" | fields provider, id, attributes.posture.secrets_encryption_key_manager, attributes.evidence.posture.secrets_encryption_key_manager'
+cloudinquire native-read --config config.yaml --profile alibaba-prod --region cn-shanghai --operation alibaba.cs.get_control_plane_posture --params '{"cluster_id":"REPLACE_WITH_CLUSTER_ID"}'
 ```
 
 EKS 1.28 and later report the platform default API-data envelope encryption. An explicit KMS key configuration can establish customer-managed encryption. GKE reports the underlying platform-encrypted control-plane storage separately from a configured customer-managed application-layer key for Secrets. Cluster posture includes mandatory Admin Activity audit logging. For Data Access log types and exemption counts, run `gcp.audit.get_effective_project_config` with the cluster project and `service: "k8s.io"`. This includes applicable `allServices` settings across authorized project ancestry. [GKE audit logging](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/audit-logging) [EKS default envelope encryption](https://docs.aws.amazon.com/eks/latest/userguide/envelope-encryption.html) · [GKE application-layer encryption](https://docs.cloud.google.com/kubernetes-engine/docs/troubleshooting/troubleshoot-secrets)
@@ -416,6 +430,8 @@ Normalized resource rows use these stable fields when available:
 
 ## Bounds and pagination
 
+Parallel reads reserve scan capacity before sending page requests and release unused capacity afterwards. Some cloud APIs enforce a minimum page size. If a response exceeds the remaining budget, the query cannot use the excess items. Inspect the truncation flags and coverage before interpreting an aggregate.
+
 The service enforces server-side bounds on execution targets, provider requests, scanned items, execution time, page size, and cursor lifetime. A DSL query cannot raise those limits. A `next_cursor` is an opaque, short-lived server token; send it alone for the next page as specified by the tool schema. Cursors are in-memory and become invalid after process restart or expiry.
 
 Each inventory row inspected consumes scan budget, including rows excluded by scope or by `where`. For an unsorted, unaggregated query, each target can stop paging and fetching details once it has found the requested number of matching rows. Sorting and aggregation scan all available pages within the execution budget. Reaching the exact scan or request cap on a complete final page leaves `stats.truncated` false.
@@ -425,7 +441,11 @@ Each inventory row inspected consumes scan budget, including rows excluded by sc
 - **Incomplete input (`stats.input_truncated: true`)**: scanning stopped before reading all required input—because request or scan budgets were exhausted before a full scan (`summarize` or `sort`) or before meeting `limit`, because a provider reported incomplete coverage (`upstream_result_limit` or partial posture evidence), or because a planned target failed. The query keeps any rows/subtotals already read, marks affected targets in `coverage.incomplete` (or `coverage.failed`) with scoped entries in `errors` (such as `query_budget_exceeded`), and reports `status: "partial"` if at least one page was read. When all targets fail before returning a page, the status is `"failed"`.
 - **Output limit applied (`stats.limit_truncated: true`)**: the returned rows were bounded by `limit`. An unsorted, unaggregated query can stop once it finds enough matching rows. When no target failed or was incomplete, `status` remains `"ok"` with `coverage.incomplete == 0` and exact aggregate values for the returned groups.
 
+The MCP `cloud_query` cursor store holds up to 128 continuations, 50,000 remaining rows and an estimated 32 MiB of row data in total. A continuation that cannot fit by itself triggers a cursor storage budget error before the first page is returned. Existing cursors survive this rejection. Project fewer fields or reduce the DSL `limit`. The standalone CLI reads the bounded result without creating an MCP cursor.
+
 If the cloud API repeats a pagination cursor within the same request sequence, the query stops reading that target and reports `invalid_provider_response`. Earlier pages remain available and the target counts as failed. The standalone CLI writes this query result and exits 1.
+
+Azure Resource Graph reports `upstream_result_limit` for a truncated response without a usable continuation, including a first page whose total exceeds its row count and has no skip token. The returned rows remain available. Narrow the location or subscription scope to reconcile totals.
 
 AWS Resource Explorer reports `upstream_result_limit` if the upstream search hits its 1,000-result limit. The query retains the returned rows and sets `stats.truncated=true`, `coverage.incomplete`, and scoped entries in `errors`. A target with incomplete results and no fatal error contributes to `coverage.incomplete` even if local filtering matches zero rows. Native Resource Explorer reads retain both rows and any `next_cursor` alongside `incomplete`. Partition by account or region, use `aws.resourceexplorer.search` with a `resource_type` filter, or use direct product inventory.
 
@@ -433,8 +453,8 @@ Alibaba costs use `QueryInstanceBill` with `Granularity=DAILY`, not settlement-o
 
 Alibaba daily costs and Tencent default billing costs keep a fixed upstream page size and an offset within that page. Changes to the current bill total no longer invalidate continuation; a page that shrinks past the consumed offset is exhausted. This is not a snapshot: insertion, deletion or reordering of upstream rows can still affect a live bill across requests. Re-run after billing data settles when reconciling totals.
 
-GCP BigQuery cost continuations bind the profile, project scope, billing table, query-job project/location, and requested time range. A mismatched or legacy unbound provider cursor returns `invalid_cursor` before contacting BigQuery; restart the query. The result page size may change without invalidating the same query.
+GCP BigQuery cost continuations bind the profile, project scope, billing table, query-job project/location, and requested time range. A mismatched or legacy unbound provider cursor returns `invalid_cursor` before contacting BigQuery. Restart the query in that case. The result page size may change. The connector checks the job identity and reconciles the number of rows read against the reported total when present.
 
 Tencent international partner customer costs are opt-in: set `options.billing_source: intl_partner_customer` and explicitly set `options.billing_currency: USD`. The default `billing` source retains its existing behavior. This source calls the international `DescribeCustomerOwnCostExplorerSummary` API with Business dimension, totalCost, billing statement (BillType 1), and daily periods. It requires exactly one configured account and midnight-aligned date ranges within two calendar months. Service identifiers are provider product codes. Each provider page is one request; errors and changing totals fail explicitly.
 
-The summary does not return currency: USD is a configuration assertion, identified by `native.currency_source`, and must be checked against the customer's settlement records. `amount` uses the existing float64 representation, including engine aggregates; `include native` exposes `native.amount_decimal` for exact decimal reconciliation. Do not claim decimal-exact aggregate arithmetic. Provider pagination is not a transactional snapshot.
+The summary does not return currency. USD is a configuration assertion, identified by `native.currency_source`, and must be checked against the customer's settlement records. The connector parses the upstream decimal into a JSON number for `amount`. Use a decimal-aware JSON decoder or inspect `native.amount_decimal` with `include native` for reconciliation. Provider pagination does not provide a transactional snapshot.

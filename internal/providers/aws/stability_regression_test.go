@@ -9,9 +9,12 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	awsbase "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
+	cloudwatchtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 
 	"github.com/SamuelSupe/cloudinquire/internal/config"
@@ -19,6 +22,41 @@ import (
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
+
+func TestCloudWatchPagingAndPerMetricFailures(t *testing.T) {
+	a := &awsAdapter{name: "aws"}
+	selector := shared.MetricSelector{Raw: "AWS/EC2::CPUUtilization", Parts: []string{"AWS/EC2", "CPUUtilization"}}
+	for _, tc := range []struct {
+		status                      cloudwatchtypes.StatusCode
+		next                        string
+		values                      []float64
+		wantIncomplete, wantFailure string
+	}{
+		{cloudwatchtypes.StatusCodeComplete, "", []float64{2}, "", ""},
+		{cloudwatchtypes.StatusCodePartialData, "more", []float64{2}, "", ""},
+		{cloudwatchtypes.StatusCodePartialData, "", []float64{2}, "incomplete_metrics", ""},
+		{cloudwatchtypes.StatusCodeComplete, "", []float64{2, 3}, "invalid_provider_response", ""},
+		{cloudwatchtypes.StatusCodeInternalError, "", nil, "", "aws_api_error"},
+		{cloudwatchtypes.StatusCodeForbidden, "", nil, "", "permission_denied"},
+	} {
+		result := cloudwatchtypes.MetricDataResult{Id: awsbase.String("m0"), StatusCode: tc.status, Values: tc.values}
+		if len(tc.values) > 0 {
+			result.Timestamps = []time.Time{shared.StableObservedTime}
+		}
+		out := &cloudwatch.GetMetricDataOutput{MetricDataResults: []cloudwatchtypes.MetricDataResult{result}, NextToken: awsbase.String(tc.next)}
+		page, err := a.metricPage(out, map[string]shared.MetricSelector{"m0": selector}, "us-east-1", "123")
+		if tc.wantFailure != "" {
+			if !shared.HasProviderErrorCode(err, tc.wantFailure) {
+				t.Errorf("%s: expected %s, got page %+v, err %v", tc.status, tc.wantFailure, page, err)
+			}
+			continue
+		}
+		if err != nil || len(page.Rows) != 1 || page.NextToken != tc.next ||
+			(page.Incomplete != nil) != (tc.wantIncomplete != "") || page.Incomplete != nil && page.Incomplete.Code != tc.wantIncomplete {
+			t.Errorf("status %s, next %q: page %+v, err %v", tc.status, tc.next, page, err)
+		}
+	}
+}
 
 func TestAWSSecurityGroupAllTrafficPopulatesFullPortRange(t *testing.T) {
 	a := &awsAdapter{name: "aws-prod"}

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/SamuelSupe/cloudinquire/internal/config"
@@ -44,6 +45,19 @@ func TestTargetBudgetReleaseReturnsBorrowedSharedUnits(t *testing.T) {
 	budgets2[0].release(got)
 	if pool2.shared.Load() != 50 {
 		t.Fatalf("shared after plain release = %d, want 50", pool2.shared.Load())
+	}
+}
+
+func TestCancellationDuringSDKCallPreservesRequestCountAndCause(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var observed error
+	_, calls, err := readPageWithRetry(ctx, 2, 1, func(int) (provider.Page, error) {
+		cancel()
+		return provider.Page{Requests: 2}, &provider.Error{Code: "sdk_error", Retryable: true}
+	}, func(_ int, _ provider.Page, err error, _ time.Time) { observed = err })
+	if !errors.Is(err, context.Canceled) || !errors.Is(observed, context.Canceled) || calls != 2 {
+		t.Fatalf("calls=%d, returned=%v, audit=%v", calls, err, observed)
 	}
 }
 
@@ -337,4 +351,91 @@ func TestEngineWorkerPanicRecoveredWithoutCrashingProcess(t *testing.T) {
 		t.Fatalf("expected internal_error from panicked enrichment worker, got %+v", res2.Errors)
 	}
 	_ = errors.New
+}
+
+func TestProviderPanicOnContinuationKeepsCompletedPages(t *testing.T) {
+	adapter := &stubEngineAdapter{name: "db", cloud: model.ProviderAWS,
+		queryFn: func(_ context.Context, req provider.QueryRequest) (provider.Page, error) {
+			if req.PageToken != "" {
+				panic("SDK failed to decode the second page")
+			}
+			return provider.Page{Rows: []map[string]any{{"id": "first"}}, NextToken: "next", Requests: 1}, nil
+		},
+	}
+	e := newTestEngine(t, adapter)
+	audit := &auditRecorder{}
+	e.SetAuditSink(audit)
+	q, err := e.Parse("resources | summarize count()")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := e.QueryAll(t.Context(), q)
+	if err != nil || result.Status != "partial" || result.Coverage.Failed != 1 || !result.Stats.InputTruncated ||
+		len(result.Rows) != 1 || result.Rows[0]["count"] != 1 || result.Stats.Requests != 2 || result.Stats.Scanned != 1 ||
+		len(result.Errors) != 1 || result.Errors[0].Code != "internal_error" {
+		t.Fatalf("continuation panic lost the subtotal or failed attempt: %+v, %v", result, err)
+	}
+	if events := audit.snapshot(); len(events) != 2 || events[1].ErrorCode != "internal_error" {
+		t.Fatalf("provider attempts: %+v", events)
+	}
+}
+
+type budgetBackupAdapter struct {
+	*engineAdapter
+	scanned atomic.Int32
+}
+
+func TestConcurrentTargetsDoNotSpendTheSameScanRemainder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limits := config.Default().Limits
+		limits.Concurrency = 2
+		limits.MaxScannedItems = 5
+		var inspected atomic.Int32
+		adapter := &stubEngineAdapter{name: "db", cloud: model.ProviderAWS,
+			queryFn: func(_ context.Context, req provider.QueryRequest) (provider.Page, error) {
+				time.Sleep(time.Second)
+				inspected.Add(int32(req.Limit))
+				return provider.Page{Scanned: req.Limit}, nil
+			},
+		}
+		e := newTestEngineWithLimits(t, limits, adapter)
+		q, err := e.Parse(`resources | scope region in ("east", "west")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := e.QueryAll(t.Context(), q)
+		if err != nil || result.Status != "ok" || int(inspected.Load()) != limits.MaxScannedItems || result.Stats.Scanned != limits.MaxScannedItems {
+			t.Fatalf("provider inspected %d records, result %+v, error %v", inspected.Load(), result, err)
+		}
+	})
+}
+
+func (a *budgetBackupAdapter) ReadDatabaseBackupPage(_ context.Context, req provider.DatabaseBackupRequest) (provider.DatabaseBackupPage, error) {
+	time.Sleep(time.Second) // Let all concurrent requests start before any page completes.
+	a.scanned.Add(int32(req.Limit))
+	return provider.DatabaseBackupPage{Scanned: req.Limit}, nil
+}
+
+func TestConcurrentBackupReadsReserveScanBudgetBeforeCallingProvider(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limits := config.Default().Limits
+		limits.Concurrency = 2
+		limits.MaxScannedItems = 4
+		a := &budgetBackupAdapter{engineAdapter: &engineAdapter{profile: "db", provider: model.ProviderGCP}}
+		for _, id := range []string{"a", "b"} {
+			a.rows = append(a.rows, map[string]any{"id": id, "region": "eu", "attributes": map[string]any{
+				"posture": map[string]any{}, "evidence": map[string]any{},
+			}})
+		}
+		e := newTestEngineWithLimits(t, limits, a)
+		q, err := e.Parse("database_posture | include backups")
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := e.QueryAll(t.Context(), q)
+		inspected := len(a.rows) + int(a.scanned.Load())
+		if err != nil || inspected != limits.MaxScannedItems || result.Stats.Scanned != inspected {
+			t.Fatalf("provider inspected %d records, configured maximum %d, result %+v, error %v", inspected, limits.MaxScannedItems, result, err)
+		}
+	})
 }

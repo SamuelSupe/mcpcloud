@@ -2,16 +2,37 @@ package volcengine
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	volctos "github.com/volcengine/ve-tos-golang-sdk/v2/tos"
 	volctosenum "github.com/volcengine/ve-tos-golang-sdk/v2/tos/enum"
 
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
+	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 )
+
+func TestVolcengineMetricWindowFiltersRoundedPoints(t *testing.T) {
+	t.Setenv("VOLCENGINE_ACCESS_KEY_ID", "ve-ak")
+	t.Setenv("VOLCENGINE_SECRET_ACCESS_KEY", "ve-sk")
+	start := time.Date(2026, 9, 10, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	previous := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = previous })
+	http.DefaultClient = &http.Client{Transport: shared.ProviderTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+		return shared.ProviderTestHTTPResponse(r, fmt.Sprintf(`{"Result":{"Data":{"MetricDataResults":[{"DataPoints":[{"Timestamp":%d,"Value":9},{"Timestamp":%d,"Value":3},{"Timestamp":%d,"Value":7}]}]}}}`, start.Unix()-60, start.Unix(), end.Unix())), nil
+	})}
+	a := newVolcengineAdapter("test", config.Profile{Provider: model.ProviderVolcengine, Credential: config.Credential{Source: "env"}, Scopes: config.Scopes{Accounts: []string{"2100000001"}}})
+	p, err := a.queryMetrics(t.Context(), provider.QueryRequest{Metrics: []string{"VCM_ECS::Instance::CpuTotal_Max?InstanceId=ins-test"}, Start: &start, End: &end, Step: time.Minute, Limit: 1})
+	if err != nil || len(p.Rows) != 1 || p.Rows[0]["value"] != 3.0 {
+		t.Fatalf("window returned %d points, err=%v", len(p.Rows), err)
+	}
+}
 
 func TestVolcengineSessionNeverMutatedByConcurrentOpenGroupRules(t *testing.T) {
 	t.Setenv("VOLCENGINE_ACCESS_KEY_ID", "ve-ak")

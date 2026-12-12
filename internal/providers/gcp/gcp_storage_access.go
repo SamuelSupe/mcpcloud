@@ -3,11 +3,11 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 )
@@ -16,7 +16,7 @@ const gcpStorageBucketsURL = "https://storage.googleapis.com/storage/v1/b"
 
 const gcpAccessBucketFields = "name,location,projectNumber,iamConfiguration"
 
-var gcpStorageBucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{1,220}[a-z0-9]$`)
+var gcpStorageBucketName = lazyregexp.New(`^[a-z0-9][a-z0-9_.-]{1,220}[a-z0-9]$`)
 
 type gcpStorageACL struct {
 	Entity, Role string

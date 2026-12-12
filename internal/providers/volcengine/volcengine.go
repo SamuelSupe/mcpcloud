@@ -226,24 +226,11 @@ func (a *volcengineAdapter) NativeRead(ctx context.Context, req provider.NativeR
 }
 
 func (a *volcengineAdapter) readResourceCenter(ctx context.Context, req provider.NativeRequest) (provider.Page, error) {
-	filters := map[string][]string{}
-	for param, key := range map[string]string{"resource_type": "ResourceType", "resource_id": "ResourceID", "region": "Region"} {
-		value, err := shared.NativeString(req.Params, param)
-		if err != nil {
-			return provider.Page{}, err
-		}
-		if value != "" {
-			filters[key] = []string{value}
-		}
-	}
-	// Resource Center is global: the endpoint region does not filter inventory.
-	// Honor the native request's region just as Query does, retaining the legacy
-	// params.region filter only when it agrees or no exact top-level region exists.
-	if req.Region != "" && req.Region != "*" {
-		if regions := filters["Region"]; len(regions) > 0 && regions[0] != req.Region {
-			return provider.Page{}, &provider.Error{Code: "invalid_parameter", Operation: req.Operation, Message: "params.region conflicts with top-level region"}
-		}
-		filters["Region"] = []string{req.Region}
+	filters, err := shared.NativeInventoryFilters(req, "Region", map[string]string{
+		"resource_type": "ResourceType", "resource_id": "ResourceID",
+	})
+	if err != nil {
+		return provider.Page{}, err
 	}
 	projectName, err := shared.NativeString(req.Params, "project_name")
 	if err != nil {

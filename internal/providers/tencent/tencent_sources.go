@@ -45,24 +45,13 @@ func (a *tencentAdapter) queryMetrics(ctx context.Context, req provider.QueryReq
 	if step <= 0 {
 		step = 5 * time.Minute
 	}
-	pageStart := start
-	if req.PageToken != "" {
-		cursor, err := shared.DecodePeriodCursor(req.PageToken)
-		if err != nil || cursor.Offset <= 0 {
-			return provider.Page{}, &provider.Error{Code: "invalid_cursor", Operation: tencentMetricsOperation, Message: "invalid provider cursor"}
-		}
-		pageStart = time.Unix(int64(cursor.Offset), 0).UTC()
-		if pageStart.Before(start) || !pageStart.Before(end) {
-			return provider.Page{}, &provider.Error{Code: "invalid_cursor", Operation: tencentMetricsOperation, Message: "provider cursor is outside the requested range"}
-		}
-	}
 	limit := req.Limit
 	if limit <= 0 || limit > 7200 {
 		limit = 500
 	}
-	pageEnd := pageStart.Add(time.Duration(limit) * step)
-	if pageEnd.After(end) {
-		pageEnd = end
+	pageStart, pageEnd, next, err := shared.MetricWindow(start, end, time.Duration(limit)*step, req.PageToken, tencentMetricsOperation)
+	if err != nil {
+		return provider.Page{}, err
 	}
 	dimensions := make([]map[string]any, 0, len(selector.Dimensions))
 	for name, value := range selector.Dimensions {
@@ -95,9 +84,9 @@ func (a *tencentAdapter) queryMetrics(ctx context.Context, req provider.QueryReq
 					Name  string `json:"Name"`
 					Value string `json:"Value"`
 				} `json:"Dimensions"`
-				Timestamps []float64 `json:"Timestamps"`
-				Values     []float64 `json:"Values"`
-				AvgValues  []float64 `json:"AvgValues"`
+				Timestamps []*int64   `json:"Timestamps"`
+				Values     []*float64 `json:"Values"`
+				AvgValues  []*float64 `json:"AvgValues"`
 			} `json:"DataPoints"`
 			Error *struct {
 				Code    string `json:"Code"`
@@ -112,7 +101,7 @@ func (a *tencentAdapter) queryMetrics(ctx context.Context, req provider.QueryReq
 		return provider.Page{}, &provider.Error{Code: payload.Response.Error.Code, Operation: tencentMetricsOperation, Message: payload.Response.Error.Message, Retryable: shared.ContainsAny(strings.ToLower(payload.Response.Error.Code), "requestlimit", "internalerror")}
 	}
 	account := shared.ScopeTail(accounts[0])
-	rows := make([]map[string]any, 0)
+	page := provider.Page{NextToken: next, Requests: 1}
 	for _, series := range payload.Response.DataPoints {
 		dimensionValues := map[string]string{}
 		for _, dimension := range series.Dimensions {
@@ -122,16 +111,26 @@ func (a *tencentAdapter) queryMetrics(ctx context.Context, req provider.QueryReq
 		if tencentDefaultStatisticMetric(selector.Parts[0]) || len(values) == 0 {
 			values = series.Values
 		}
+		if len(values) != len(series.Timestamps) {
+			page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: tencentMetricsOperation, Message: "GetMonitorData returned mismatched timestamps and values"}
+		}
 		for index, timestamp := range series.Timestamps {
+			if timestamp == nil {
+				page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: tencentMetricsOperation, Message: "GetMonitorData omitted a timestamp"}
+				page.Scanned++
+				continue
+			}
 			// GetMonitorData can include the end instant; our windows are [start,end).
-			instant := time.Unix(int64(timestamp), 0)
+			instant := time.Unix(*timestamp, 0)
 			if instant.Before(pageStart) || !instant.Before(pageEnd) {
 				continue
 			}
-			if index >= len(values) {
-				break
+			page.Scanned++
+			if index >= len(values) || values[index] == nil {
+				page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: tencentMetricsOperation, Message: "GetMonitorData omitted a metric value"}
+				continue
 			}
-			row := shared.MetricRow(model.ProviderTencent, a.name, selector.Raw, "monitor", shared.FirstDimension(dimensionValues), region, account, time.Unix(int64(timestamp), 0), values[index], tencentMetricUnit(selector.Parts[0], selector.Parts[1]), dimensionValues)
+			row := shared.MetricRow(model.ProviderTencent, a.name, selector.Raw, "monitor", shared.FirstDimension(dimensionValues), region, account, instant, *values[index], tencentMetricUnit(selector.Parts[0], selector.Parts[1]), dimensionValues)
 			native := row["native"].(map[string]any)
 			native["namespace"] = selector.Parts[0]
 			native["metric_name"] = selector.Parts[1]
@@ -139,14 +138,10 @@ func (a *tencentAdapter) queryMetrics(ctx context.Context, req provider.QueryReq
 			if tencentDefaultStatisticMetric(selector.Parts[0]) {
 				native["statistic"] = "ProviderDefault"
 			}
-			rows = append(rows, row)
+			page.Rows = append(page.Rows, row)
 		}
 	}
-	next := ""
-	if pageEnd.Before(end) {
-		next = shared.EncodePeriodCursor(shared.PeriodCursor{Offset: int(pageEnd.Unix())})
-	}
-	return provider.Page{Rows: rows, NextToken: next, Scanned: len(rows), Requests: 1}, nil
+	return shared.FinishMetricPage(page)
 }
 
 // Units for the verified CVM metrics, without changing the provider values.
@@ -263,7 +258,7 @@ func (a *tencentAdapter) queryCosts(ctx context.Context, req provider.QueryReque
 	}
 	var payload struct {
 		Response struct {
-			Total  int `json:"Total"`
+			Total  *int `json:"Total"`
 			Detail []struct {
 				Name       string `json:"Name"`
 				TimeDetail []struct {
@@ -283,22 +278,26 @@ func (a *tencentAdapter) queryCosts(ctx context.Context, req provider.QueryReque
 	if payload.Response.Error != nil {
 		return provider.Page{}, &provider.Error{Code: payload.Response.Error.Code, Operation: tencentCostsOperation, Message: payload.Response.Error.Message, Retryable: shared.ContainsAny(strings.ToLower(payload.Response.Error.Code), "requestlimit", "internalerror")}
 	}
-	if payload.Response.Total < 0 || page*providerPageSize < payload.Response.Total && len(payload.Response.Detail) != providerPageSize {
+	if payload.Response.Total == nil || *payload.Response.Total < 0 {
+		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: tencentCostsOperation, Message: "Missing or invalid billing total"}
+	}
+	total := *payload.Response.Total
+	expected := min(providerPageSize, max(0, total-(page-1)*providerPageSize))
+	if len(payload.Response.Detail) != expected {
 		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: tencentCostsOperation, Message: "Unexpected billing pagination metadata"}
 	}
 	flatRows := make([]map[string]any, 0)
 	for _, detail := range payload.Response.Detail {
 		for _, point := range detail.TimeDetail {
-			amount, err := shared.ParseAmount(point.Money)
-			if err != nil {
-				return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: tencentCostsOperation, Message: err.Error()}
-			}
 			date := point.Time
 			if parsed, err := time.Parse("2006-01-02 15:04:05", point.Time); err == nil {
 				date = parsed.Format("2006-01-02")
 			}
 			id := strings.Join([]string{date, account, detail.Name}, ":")
-			row := shared.CostRow(model.ProviderTencent, a.name, id, date, account, detail.Name, "", amount, currency)
+			row, err := shared.CostRow(model.ProviderTencent, a.name, id, date, account, detail.Name, "", point.Money, currency)
+			if err != nil {
+				return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: tencentCostsOperation, Message: err.Error()}
+			}
 			native := row["native"].(map[string]any)
 			native["dimension"] = "business"
 			native["fee_type"] = "cost"
@@ -310,9 +309,9 @@ func (a *tencentAdapter) queryCosts(ctx context.Context, req provider.QueryReque
 	rows := flatRows[cursor.Offset:endOffset]
 	next := ""
 	if endOffset < len(flatRows) {
-		next = shared.EncodePeriodCursor(shared.PeriodCursor{Page: page, Offset: endOffset, Total: payload.Response.Total})
-	} else if page*providerPageSize < payload.Response.Total {
-		next = shared.EncodePeriodCursor(shared.PeriodCursor{Page: page + 1, Total: payload.Response.Total})
+		next = shared.EncodePeriodCursor(shared.PeriodCursor{Page: page, Offset: endOffset, Total: total})
+	} else if page*providerPageSize < total {
+		next = shared.EncodePeriodCursor(shared.PeriodCursor{Page: page + 1, Total: total})
 	}
 	return provider.Page{Rows: rows, NextToken: next, Scanned: len(rows), Requests: 1}, nil
 }

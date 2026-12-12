@@ -19,6 +19,7 @@ import (
 	ces "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ces/v1"
 	cesmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ces/v1/model"
 	cesregion "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ces/v1/region"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -63,17 +64,6 @@ func (a *huaweiAdapter) queryMetrics(ctx context.Context, req provider.QueryRequ
 		return provider.Page{}, &provider.Error{Code: "authentication_error", Operation: huaweiMetricsOperation, Message: err.Error()}
 	}
 	period, periodSeconds, maximumRange := huaweiMetricPeriod(req.Step)
-	pageStart := start
-	if req.PageToken != "" {
-		cursor, err := shared.DecodePeriodCursor(req.PageToken)
-		if err != nil || cursor.Offset <= 0 {
-			return provider.Page{}, &provider.Error{Code: "invalid_cursor", Operation: huaweiMetricsOperation, Message: "invalid provider cursor"}
-		}
-		pageStart = time.Unix(int64(cursor.Offset), 0).UTC()
-		if pageStart.Before(start) || !pageStart.Before(end) {
-			return provider.Page{}, &provider.Error{Code: "invalid_cursor", Operation: huaweiMetricsOperation, Message: "provider cursor is outside the requested range"}
-		}
-	}
 	limit := req.Limit
 	if limit <= 0 || limit > 3000 {
 		limit = 500
@@ -82,9 +72,9 @@ func (a *huaweiAdapter) queryMetrics(ctx context.Context, req provider.QueryRequ
 	if pageRange > maximumRange {
 		pageRange = maximumRange
 	}
-	pageEnd := pageStart.Add(pageRange)
-	if pageEnd.After(end) {
-		pageEnd = end
+	pageStart, pageEnd, next, err := shared.MetricWindow(start, end, pageRange, req.PageToken, huaweiMetricsOperation)
+	if err != nil {
+		return provider.Page{}, err
 	}
 	dimensions := make([]cesmodel.MetricsDimension, 0, len(selector.Dimensions))
 	for name, value := range selector.Dimensions {
@@ -103,7 +93,7 @@ func (a *huaweiAdapter) queryMetrics(ctx context.Context, req provider.QueryRequ
 	if len(req.Accounts) == 1 {
 		account = req.Accounts[0]
 	}
-	rows := make([]map[string]any, 0)
+	page := provider.Page{NextToken: next, Requests: 1}
 	if response.Metrics != nil {
 		for _, metric := range *response.Metrics {
 			metricDimensions := map[string]string{}
@@ -115,24 +105,26 @@ func (a *huaweiAdapter) queryMetrics(ctx context.Context, req provider.QueryRequ
 			resourceID := shared.FirstDimension(metricDimensions)
 			unit := shared.Deref(metric.Unit)
 			for _, point := range metric.Datapoints {
-				value, statistic, ok := huaweiMetricValue(point)
-				if !ok {
+				instant := time.UnixMilli(point.Timestamp)
+				if instant.Before(pageStart) || !instant.Before(pageEnd) {
 					continue
 				}
-				row := shared.MetricRow(model.ProviderHuawei, a.name, selector.Raw, "ces", resourceID, regionID, account, time.UnixMilli(point.Timestamp), value, unit, metricDimensions)
+				page.Scanned++
+				value, statistic, ok := huaweiMetricValue(point)
+				if !ok {
+					page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: huaweiMetricsOperation, Message: "CES omitted a metric value"}
+					continue
+				}
+				row := shared.MetricRow(model.ProviderHuawei, a.name, selector.Raw, "ces", resourceID, regionID, account, instant, value, unit, metricDimensions)
 				native := row["native"].(map[string]any)
 				native["namespace"] = shared.Deref(metric.Namespace)
 				native["metric_name"] = metric.MetricName
 				native["statistic"] = statistic
-				rows = append(rows, row)
+				page.Rows = append(page.Rows, row)
 			}
 		}
 	}
-	next := ""
-	if pageEnd.Before(end) {
-		next = shared.EncodePeriodCursor(shared.PeriodCursor{Offset: int(pageEnd.Unix())})
-	}
-	return provider.Page{Rows: rows, NextToken: next, Scanned: len(rows), Requests: 1}, nil
+	return shared.FinishMetricPage(page)
 }
 
 func (a *huaweiAdapter) queryCosts(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
@@ -204,11 +196,19 @@ func (a *huaweiAdapter) queryCosts(ctx context.Context, req provider.QueryReques
 		}
 		groups, currency, totalCount = decodeHuaweiCostGroups(response.CostData), response.Currency, response.TotalCount
 	}
+	nextOffset, err := shared.NextCostOffset(huaweiCostsOperation, offset, len(groups), totalCount)
+	if err != nil {
+		return provider.Page{}, err
+	}
 	rows, err := a.huaweiCostRows(groups, shared.Deref(currency))
 	if err != nil {
 		return provider.Page{}, err
 	}
-	return provider.Page{Rows: rows, NextToken: huaweiCostNext(offset, limit, totalCount), Scanned: len(groups), Requests: 1}, nil
+	page := provider.Page{Rows: rows, Scanned: max(len(groups), len(rows)), Requests: 1}
+	if nextOffset > 0 {
+		page.NextToken = shared.EncodePeriodCursor(shared.PeriodCursor{Offset: nextOffset})
+	}
+	return page, nil
 }
 
 type huaweiCostGroup struct {
@@ -260,12 +260,11 @@ func (a *huaweiAdapter) huaweiCostRows(groups []huaweiCostGroup, currency string
 		account := group.Dimensions["ASSOCIATED_ACCOUNT"]
 		region := group.Dimensions["REGION_CODE"]
 		for _, cost := range group.Costs {
-			amount, err := shared.ParseAmount(cost.Amount)
+			id := strings.Join([]string{cost.Date, account, service, region}, ":")
+			row, err := shared.CostRow(model.ProviderHuawei, a.name, id, cost.Date, account, service, region, cost.Amount, currency)
 			if err != nil {
 				return nil, &provider.Error{Code: "invalid_provider_response", Operation: huaweiCostsOperation, Message: err.Error()}
 			}
-			id := strings.Join([]string{cost.Date, account, service, region}, ":")
-			row := shared.CostRow(model.ProviderHuawei, a.name, id, cost.Date, account, service, region, amount, currency)
 			native := row["native"].(map[string]any)
 			native["cost_type"] = "ORIGINAL_COST"
 			native["amount_type"] = "NET_AMOUNT"
@@ -347,10 +346,19 @@ func huaweiHTTPConfig(ctx context.Context) *httpconfig.HttpConfig {
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) > 0 {
 		timeout = time.Until(deadline)
 	}
-	return httpconfig.DefaultHttpConfig().WithTimeout(timeout).WithRetries(0).WithAllowRedirects(false).WithHttpRoundTripper(providerkit.NoRedirectTransport(providerkit.SafeTransport(), false))
+	return httpconfig.DefaultHttpConfig().WithTimeout(timeout).WithRetries(0).WithAllowRedirects(false).WithHttpRoundTripper(huaweiTransport(ctx))
+}
+
+// Generated Huawei SDK methods do not accept context. The HTTP timeout alone
+// cannot interrupt an in-flight request when the caller cancels early.
+func huaweiTransport(ctx context.Context) http.RoundTripper {
+	return shared.SetupContextTransport{Ctx: ctx, Next: providerkit.NoRedirectTransport(providerkit.SafeTransport(), false)}
 }
 
 func huaweiMetricPeriod(step time.Duration) (cesmodel.BatchPeriod, int64, time.Duration) {
+	if step <= 0 {
+		step = 5 * time.Minute
+	}
 	seconds := int64(step.Seconds())
 	values := cesmodel.GetBatchPeriodEnum()
 	switch {
@@ -376,13 +384,6 @@ func huaweiMetricValue(point cesmodel.DatapointForBatchMetric) (float64, string,
 		}
 	}
 	return 0, "", false
-}
-
-func huaweiCostNext(offset, limit int, total *int32) string {
-	if total != nil && offset+limit < int(*total) {
-		return shared.EncodePeriodCursor(shared.PeriodCursor{Offset: offset + limit})
-	}
-	return ""
 }
 
 func huaweiSourceError(operation string, err error) error {

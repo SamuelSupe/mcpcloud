@@ -89,10 +89,11 @@ func (s *Operations) Query(ctx context.Context, input QueryInput) (model.QueryRe
 	if len(input.Query) > MaxDSLBytes || len(input.Cursor) > 128 {
 		return model.QueryResult{}, fmt.Errorf("query or cursor exceeds the allowed size")
 	}
-	if (strings.TrimSpace(input.Query) == "") == (strings.TrimSpace(input.Cursor) == "") {
+	hasCursor := strings.TrimSpace(input.Cursor) != ""
+	if (strings.TrimSpace(input.Query) != "") == hasCursor {
 		return model.QueryResult{}, fmt.Errorf("provide exactly one of query or cursor")
 	}
-	if input.Cursor != "" {
+	if hasCursor {
 		if input.PageSize != 0 || input.TimeoutMS != 0 {
 			return model.QueryResult{}, fmt.Errorf("cursor continuation accepts only cursor")
 		}

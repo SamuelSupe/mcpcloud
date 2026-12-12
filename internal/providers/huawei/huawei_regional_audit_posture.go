@@ -40,7 +40,7 @@ func (a *huaweiAdapter) readCTSTrackers(ctx context.Context, req provider.Native
 	httpConfig := huaweiHTTPConfig(ctx)
 	callCtx, cancel := context.WithTimeout(ctx, httpConfig.Timeout)
 	defer cancel()
-	httpConfig.WithHttpRoundTripper(huaweiRDSRequestTransport{callCtx})
+	httpConfig.WithHttpRoundTripper(huaweiTransport(callCtx))
 	client, err := cts.CtsClientBuilder().WithRegion(reg).WithCredential(cred).WithHttpConfig(httpConfig).SafeBuild()
 	if err != nil {
 		return provider.Page{}, huaweiDeepError(op.Name, err)

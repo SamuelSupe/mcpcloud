@@ -72,6 +72,8 @@ func makeScalarKey(v any) (scalarKey, any, bool, error) {
 		return scalarKey{kind: 2, str: strconv.FormatUint(val, 10)}, val, true, nil
 	case uint32:
 		return scalarKey{kind: 2, str: strconv.FormatUint(uint64(val), 10)}, val, true, nil
+	case int8, int16, uint8, uint16:
+		return scalarKey{kind: 2, str: fastNum(val).Text()}, val, true, nil
 	default:
 		return scalarKey{}, v, false, nil
 	}
@@ -107,7 +109,7 @@ func fastNum(v any) numeric.Key {
 	case float64:
 		return numeric.FromFloat64(val)
 	case float32:
-		return numeric.FromFloat64(float64(val))
+		return numeric.Parse(strconv.FormatFloat(float64(val), 'g', -1, 32))
 	case bool:
 		if val {
 			return numeric.Parse("true")

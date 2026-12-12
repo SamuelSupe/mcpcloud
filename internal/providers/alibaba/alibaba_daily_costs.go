@@ -105,11 +105,9 @@ func (a *alibabaAdapter) alibabaDailyPage(response *bssopenapi.QueryInstanceBill
 	}
 	const providerPageSize = 300
 	page := cursor.Page
-	if page < 1 || data.PageNum != page || data.PageSize != providerPageSize || data.TotalCount < 0 || page*providerPageSize < data.TotalCount && len(data.Items.Item) != providerPageSize {
+	expected := min(providerPageSize, max(0, data.TotalCount-(page-1)*providerPageSize))
+	if page < 1 || data.PageNum != page || data.PageSize != providerPageSize || data.TotalCount < 0 || len(data.Items.Item) != expected {
 		return bad("Unexpected billing pagination metadata")
-	}
-	if len(data.Items.Item) == 0 && (page-1)*providerPageSize+cursor.Offset < data.TotalCount {
-		return bad("Empty billing page before total count")
 	}
 	// Current-day bills can shrink between requests; already consumed offsets
 	// beyond the new page end simply finish that page.
@@ -144,11 +142,11 @@ func (a *alibabaAdapter) alibabaDailyPage(response *bssopenapi.QueryInstanceBill
 			service = item.ProductCode
 		}
 		id := fmt.Sprintf("%s:%s:%d:%d", day.Format("2006-01-02"), account, page, i)
-		amount, err := shared.ParseAmount(strconv.FormatFloat(item.PretaxAmount, 'g', -1, 64))
+		amount := strconv.FormatFloat(item.PretaxAmount, 'g', -1, 64)
+		row, err := shared.CostRow(model.ProviderAlibaba, a.name, id, item.BillingDate, account, service, region, amount, currency)
 		if err != nil {
 			return bad(err.Error())
 		}
-		row := shared.CostRow(model.ProviderAlibaba, a.name, id, item.BillingDate, account, service, region, amount, currency)
 		native := row["native"].(map[string]any)
 		native["product_code"] = item.ProductCode
 		native["billing_region"] = item.Region

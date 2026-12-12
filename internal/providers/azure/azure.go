@@ -212,7 +212,16 @@ func (a *azureAdapter) readResourceGraph(ctx context.Context, req provider.Nativ
 		"resource_type": "type",
 		"location":      "location",
 	} {
-		value, err := shared.NativeIdentifier(req.Params, param)
+		var value string
+		var err error
+		if param == "location" && product.Source != model.SourceIAM {
+			value, err = shared.NativeInventoryRegion(req, param)
+			if err == nil && value != "" {
+				_, err = shared.ValidateNativeIdentifier(param, value)
+			}
+		} else {
+			value, err = shared.NativeIdentifier(req.Params, param)
+		}
 		if err != nil {
 			if productRead {
 				err = shared.AttributeNativeProductError(err, req.Operation)
@@ -307,19 +316,31 @@ func (a *azureAdapter) graph(ctx context.Context, query string, subscriptions []
 		return provider.Page{}, &provider.Error{Code: "azure_api_error", Operation: azureResourcesOperation, Message: fmt.Sprintf("HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(data))), Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
 	}
 	var result struct {
-		Data         []map[string]any `json:"data"`
-		SkipToken    string           `json:"$skipToken"`
-		TotalRecords int              `json:"totalRecords"`
+		Data            []map[string]any `json:"data"`
+		SkipToken       string           `json:"$skipToken"`
+		TotalRecords    int              `json:"totalRecords"`
+		ResultTruncated any              `json:"resultTruncated"`
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(&result); err != nil {
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 16<<20))
+	decoder.UseNumber()
+	if err := decoder.Decode(&result); err != nil {
 		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: azureResourcesOperation, Message: err.Error()}
+	}
+	if result.Data == nil {
+		return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: azureResourcesOperation, Message: "Resource Graph omitted the result array"}
 	}
 	rows := make([]map[string]any, 0, len(result.Data))
 	now := time.Now().UTC()
 	for _, item := range result.Data {
 		rows = append(rows, a.azureRow(item, now))
 	}
-	return provider.Page{Rows: rows, NextToken: result.SkipToken, Scanned: len(rows), Requests: 1}, nil
+	page := provider.Page{Rows: rows, NextToken: result.SkipToken, Scanned: len(rows), Requests: 1}
+	// totalRecords covers the whole query, so only compare it to the first page.
+	truncated := strings.EqualFold(shared.StringValue(result.ResultTruncated), "true")
+	if page.NextToken == "" && (truncated || pageToken == "" && result.TotalRecords > len(rows)) {
+		page.Incomplete = &provider.Error{Code: "upstream_result_limit", Operation: azureResourcesOperation, Message: "Resource Graph truncated the result without a continuation"}
+	}
+	return page, nil
 }
 
 func (a *azureAdapter) accessToken(ctx context.Context, operation string) (string, error) {

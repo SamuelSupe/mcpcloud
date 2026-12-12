@@ -2,12 +2,12 @@ package azure
 
 import (
 	"context"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"math"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -16,7 +16,7 @@ const azureEventHubOperation = "azure.monitor.get_activity_log_event_hub_evidenc
 
 const azureNamespaceType = "Microsoft.EventHub/namespaces"
 
-var azureHubEntityName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$`)
+var azureHubEntityName = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$`)
 
 func azureEventHubSpec() provider.Operation {
 	op := shared.Operation(azureEventHubOperation, model.ProviderAzure, "monitor", "Observe incoming messages on the explicit or default Event Hub configured for subscription Activity Logs over the last 24 complete UTC hours", shared.DetailParameters("subscription_id", "event_hub_resource_id"))

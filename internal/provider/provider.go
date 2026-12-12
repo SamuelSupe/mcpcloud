@@ -208,8 +208,8 @@ func BaselineCapabilities() []Capability {
 	result := make([]Capability, 0, len(model.Providers)*len(model.Sources))
 	for _, cloud := range model.Providers {
 		result = append(result,
-			Capability{Provider: cloud, Source: model.SourceResources, Domains: append([]string(nil), CoreDomains[:8]...), Kinds: append([]string(nil), InventoryKinds...), Status: "inventory", Notes: "compiled read-only control-plane inventory connector; live coverage depends on indexing, permissions, and account configuration"},
-			Capability{Provider: cloud, Source: model.SourceIAM, Domains: []string{"iam"}, Kinds: []string{"user", "role", "service_account", "policy", "binding"}, Status: "inventory", Notes: "compiled cloud-native IAM inventory connector; enterprise directories are excluded"},
+			Capability{Provider: cloud, Source: model.SourceResources, Domains: append([]string(nil), CoreDomains[:8]...), Kinds: InventoryKindsFor(cloud), Status: "inventory", Notes: "compiled read-only control-plane inventory connector; live coverage depends on indexing, permissions, and account configuration"},
+			Capability{Provider: cloud, Source: model.SourceIAM, Domains: []string{"iam"}, Kinds: IAMKindsFor(cloud), Status: "inventory", Notes: "compiled cloud-native IAM inventory connector; enterprise directories are excluded"},
 			Capability{Provider: cloud, Source: model.SourceMetrics, Domains: []string{"monitoring"}, Kinds: []string{"metric"}, Status: "available", Notes: "compiled read-only metric connector; inspect profile capabilities for provider-specific prerequisites"},
 			Capability{Provider: cloud, Source: model.SourceCosts, Domains: []string{"cost"}, Kinds: []string{"cost_record"}, Status: "available", Notes: "compiled read-only billing connector; inspect profile capabilities for provider-specific prerequisites"},
 			NetworkRuleCapability(cloud),
@@ -374,8 +374,8 @@ func FromConfig(cfg config.Config) (*Registry, error) {
 var CoreDomains = []string{"compute", "storage", "network", "iam", "database", "kubernetes", "monitoring", "logging", "cost"}
 
 var CoreKinds = []string{
-	"instance", "disk", "snapshot", "bucket", "container", "access_point", "network", "network_interface", "subnet", "security_group", "network_rule", "public_ip", "load_balancer",
-	"user", "role", "service_account", "policy", "binding", "database", "cache", "cluster", "node_pool",
+	"instance", "disk", "snapshot", "bucket", "container", "access_point", "network", "network_interface", "subnet", "security_group", "network_rule", "public_ip", "nat_gateway", "load_balancer",
+	"user", "group", "role", "service_account", "policy", "binding", "database", "cache", "cluster", "node_pool",
 	"metric", "alarm", "log_project", "log_group", "log_index", "log_sink", "cost_record",
 }
 
@@ -383,4 +383,27 @@ var InventoryKinds = []string{
 	"instance", "disk", "snapshot", "bucket", "network", "subnet", "security_group", "public_ip", "load_balancer",
 	"user", "role", "service_account", "policy", "binding", "database", "cache", "cluster", "node_pool",
 	"alarm", "log_project", "log_group", "log_index", "log_sink",
+}
+
+func IAMKindsFor(cloud model.Provider) []string {
+	kinds := []string{"user", "role", "service_account", "policy", "binding"}
+	if cloud == model.ProviderAWS {
+		return append(kinds, "group")
+	}
+	return kinds
+}
+
+// InventoryKindsFor includes provider-specific kinds exposed by indexed inventory.
+func InventoryKindsFor(cloud model.Provider) []string {
+	kinds := append([]string(nil), InventoryKinds...)
+	switch cloud {
+	case model.ProviderAWS:
+		return append(kinds, "network_interface", "nat_gateway", "group")
+	case model.ProviderAzure:
+		return append(kinds, "container")
+	case model.ProviderTencent:
+		return append(kinds, "nat_gateway")
+	default:
+		return kinds
+	}
 }

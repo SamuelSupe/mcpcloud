@@ -78,7 +78,7 @@ func TestPropertyRowToolFastValidationMatchesFullJSONSchema(t *testing.T) {
 		if err != nil {
 			t.Fatalf("iter %d marshal QueryResult: %v", iter, err)
 		}
-		fastErr := validateRowToolOutput(qr, rawQ, qResolved)
+		fastErr := validateRowToolOutput(qr)
 		fullErr := fullSchemaValidate(rawQ, qResolved)
 		if (fastErr == nil) != (fullErr == nil) {
 			t.Fatalf("iter %d QueryResult mismatch: fastErr=%v fullErr=%v raw=%s", iter, fastErr, fullErr, rawQ)
@@ -94,7 +94,7 @@ func TestPropertyRowToolFastValidationMatchesFullJSONSchema(t *testing.T) {
 		if err != nil {
 			t.Fatalf("iter %d marshal NativeOutput: %v", iter, err)
 		}
-		fastErr = validateRowToolOutput(no, rawN, nResolved)
+		fastErr = validateRowToolOutput(no)
 		fullErr = fullSchemaValidate(rawN, nResolved)
 		if (fastErr == nil) != (fullErr == nil) {
 			t.Fatalf("iter %d NativeOutput mismatch: fastErr=%v fullErr=%v raw=%s", iter, fastErr, fullErr, rawN)
@@ -141,13 +141,11 @@ func makeWideQueryResult(n int) model.QueryResult {
 }
 
 func BenchmarkMCPOutput500WideRowsFast(b *testing.B) {
-	schema, _ := jsonschema.For[model.QueryResult](nil)
-	resolved, _ := schema.Resolve(nil)
 	out := makeWideQueryResult(500)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, _, err := encodeRowToolOutput(out, resolved); err != nil {
+		if _, _, err := encodeRowToolOutput(out); err != nil {
 			b.Fatal(err)
 		}
 	}

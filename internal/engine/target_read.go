@@ -126,9 +126,8 @@ func (e *Engine) readTarget(ctx context.Context, queryID string, query dsl.Query
 		}
 		reqHasNext := false
 		for !rowGoalReached() {
-			availScan := scanBudget.available()
 			availReq := reqBudget.available()
-			if availReq <= 0 || availScan <= 0 {
+			if availReq <= 0 {
 				budgetExhausted = true
 				reqHasNext = true
 				break
@@ -143,22 +142,30 @@ func (e *Engine) readTarget(ctx context.Context, queryID string, query dsl.Query
 				reqHasNext = true
 				break
 			}
-			request.Limit = min(e.limits.MaxPageSize, availScan)
+			pageLimit := e.limits.MaxPageSize
 			if !fullScan && !localRegionFilter && query.Filter == nil {
-				request.Limit = min(request.Limit, query.Limit-len(combined.Rows))
+				pageLimit = min(pageLimit, query.Limit-len(combined.Rows))
 			}
-			page, attempts, err := e.readPageGuarded(ctx, target.Profile, target.Region, reqClaim.total(), 0, readPage, observe)
+			scanClaim := scanBudget.acquireClaim(pageLimit)
+			request.Limit = scanClaim.total()
+			if request.Limit == 0 {
+				reqBudget.releaseClaim(reqClaim, reqClaim.total())
+				budgetExhausted = true
+				reqHasNext = true
+				break
+			}
+			page, attempts, err := e.readPageGuarded(ctx, target.Profile, target.Region, operation, reqClaim.total(), 0, readPage, observe)
 			combined.Requests += attempts
 			reqBudget.releaseClaim(reqClaim, reqClaim.total()-attempts)
+			pageScanned := max(page.Scanned, len(page.Rows))
+			scanAllowance := scanBudget.finishScan(scanClaim, pageScanned)
+			combined.Scanned += scanAllowance
 			if err != nil {
 				out.inputTruncated = out.inputTruncated || droppedForBudget || anyUnreadPages || reqHasNext
 				out.err = err
 				return out
 			}
 			out.hasPage = true
-			pageScanned := max(page.Scanned, len(page.Rows))
-			scanAllowance := scanBudget.acquire(pageScanned)
-			combined.Scanned += scanAllowance
 			if pageScanned > scanAllowance {
 				droppedForBudget = true
 				budgetExhausted = true
@@ -346,11 +353,7 @@ func (e *Engine) enrichPageRows(
 			// unused retry budget before the next database starts.
 			availReq := reqBudget.available()
 			availScan := scanBudget.available()
-			if availReq < 6 || availScan < 2 {
-				batchLimit = 1
-			} else {
-				batchLimit = min(batchLimit, max(1, availReq/3), availScan)
-			}
+			batchLimit = min(batchLimit, max(1, availReq/3), max(1, availScan/e.limits.MaxPageSize))
 			if batchLimit == 1 || maxWorkers == 1 {
 				row := candidates[idx]
 				idx++

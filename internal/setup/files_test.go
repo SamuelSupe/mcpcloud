@@ -80,6 +80,29 @@ func TestSaveProfilePreservesExistingConfiguration(t *testing.T) {
 	}
 }
 
+func TestSaveProfilePreservesProfilesInheritedByYAMLMerge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	original := []byte(`<<:
+  profiles:
+    inherited:
+      provider: gcp
+      credential: {source: default}
+      scopes: {projects: [project-z]}
+  limits: {concurrency: 2}
+`)
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveProfile(path, "second", testProfile()); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadRequired(path)
+	if err != nil || len(cfg.Profiles) != 2 || cfg.Limits.Concurrency != 2 ||
+		!reflect.DeepEqual(cfg.Profiles["inherited"].Scopes.Projects, []string{"project-z"}) || !reflect.DeepEqual(cfg.Profiles["second"], testProfile()) {
+		t.Fatalf("saving the new profile changed inherited settings: %+v, %v", cfg, err)
+	}
+}
+
 func TestSaveProfileHandlesNullAndRejectsLocksAndSymlinks(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")

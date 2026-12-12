@@ -220,15 +220,11 @@ func (a *tencentAdapter) readCloudRC(ctx context.Context, req provider.NativeReq
 		}
 		view = configuredView
 	}
-	filters := map[string][]string{}
-	for param, key := range map[string]string{"resource_type": "ResourceType", "resource_id": "ResourceId", "resource_alias": "ResourceAlias", "region": "RegionCode", "zone": "ZoneCode", "vpc_id": "VpcId", "subnet_id": "SubnetId"} {
-		value, err := shared.NativeString(req.Params, param)
-		if err != nil {
-			return provider.Page{}, err
-		}
-		if value != "" {
-			filters[key] = []string{value}
-		}
+	filters, err := shared.NativeInventoryFilters(req, "RegionCode", map[string]string{
+		"resource_type": "ResourceType", "resource_id": "ResourceId", "resource_alias": "ResourceAlias", "zone": "ZoneCode", "vpc_id": "VpcId", "subnet_id": "SubnetId",
+	})
+	if err != nil {
+		return provider.Page{}, err
 	}
 	return a.search(ctx, view, filters, req.PageToken, req.Limit)
 }

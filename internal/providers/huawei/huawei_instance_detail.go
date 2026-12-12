@@ -40,7 +40,7 @@ func (a *huaweiAdapter) showServerDetail(ctx context.Context, request provider.N
 	if err != nil {
 		return provider.Page{}, err
 	}
-	hc, err := ecs.EcsClientBuilder().WithRegion(region).WithCredential(credential).WithHttpConfig(huaweiHTTPConfig(ctx).WithHttpRoundTripper(huaweiRDSRequestTransport{ctx})).SafeBuild()
+	hc, err := ecs.EcsClientBuilder().WithRegion(region).WithCredential(credential).WithHttpConfig(huaweiHTTPConfig(ctx)).SafeBuild()
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "authentication_error", Operation: spec.Operation, Message: err.Error()}
 	}

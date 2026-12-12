@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
-	"github.com/SamuelSupe/cloudinquire/internal/providerkit"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/sdkerr"
 	cce "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cce/v3"
@@ -95,7 +94,7 @@ func (a *huaweiAdapter) readDeepDetail(ctx context.Context, request provider.Nat
 	if err != nil {
 		return provider.Page{}, err
 	}
-	httpConfig := huaweiHTTPConfig(ctx).WithHttpRoundTripper(huaweiRDSRequestTransport{ctx})
+	httpConfig := huaweiHTTPConfig(ctx)
 	hc, err := cce.CceClientBuilder().WithRegion(region).WithCredential(credential).WithHttpConfig(httpConfig).SafeBuild()
 	if err != nil {
 		return provider.Page{}, &provider.Error{Code: "authentication_error", Operation: spec.Operation, Message: err.Error()}
@@ -288,12 +287,6 @@ type huaweiRDSPostureResponse struct {
 	HttpStatusCode int                         `json:"-"`
 }
 
-type huaweiRDSRequestTransport struct{ ctx context.Context }
-
-func (t huaweiRDSRequestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return providerkit.NoRedirectTransport(providerkit.SafeTransport(), false).RoundTrip(req.WithContext(t.ctx))
-}
-
 func (a *huaweiAdapter) listRDSPosture(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
 	op := provider.HuaweiDatabasePostureOperation
 	if err := shared.DatabasePostureScope(a.profile, "rds", op, req.Accounts); err != nil {
@@ -322,12 +315,10 @@ func (a *huaweiAdapter) listRDSPosture(ctx context.Context, req provider.QueryRe
 	if err != nil {
 		return provider.Page{}, err
 	}
-	// The generated SDK read does not accept a context. Carry it through the
-	// signed request so a canceled scan can interrupt a request already in flight.
 	httpConfig := huaweiHTTPConfig(ctx)
 	requestCtx, cancel := context.WithTimeout(ctx, httpConfig.Timeout)
 	defer cancel()
-	httpConfig.WithHttpRoundTripper(huaweiRDSRequestTransport{requestCtx})
+	httpConfig.WithHttpRoundTripper(huaweiTransport(requestCtx))
 	client, err := rds.RdsClientBuilder().WithRegion(reg).WithCredential(credential).WithHttpConfig(httpConfig).SafeBuild()
 	if err != nil {
 		return provider.Page{}, huaweiDeepError(op, err)

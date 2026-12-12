@@ -60,7 +60,7 @@ func setupSmoke() error {
 	if server.Command != binary || !reflect.DeepEqual(server.Args, []string{"serve", "--transport", "stdio", "--config", path}) || len(server.Env) != 0 {
 		return fmt.Errorf("generated client config does not match executable/configuration")
 	}
-	if err := stdioCommand(cmd(server.Args...)); err != nil {
+	if err := stdioCommand("generated_stdio", cmd(server.Args...)); err != nil {
 		return fmt.Errorf("generated MCP client launch failed: %w", err)
 	}
 	checks = append(checks, "offline init/doctor/client-config and generated stdio MCP launch")
@@ -113,7 +113,7 @@ func codexSmoke(dir, configPath string) error {
 	if server.Command != binary || !reflect.DeepEqual(server.Args, []string{"serve", "--transport", "stdio", "--config", configPath}) || !reflect.DeepEqual(server.EnvVars, []string{"GOOGLE_APPLICATION_CREDENTIALS"}) {
 		return fmt.Errorf("Codex registration does not match executable/configuration")
 	}
-	if err := stdioCommand(cmd(server.Args...)); err != nil {
+	if err := stdioCommand("codex_stdio", cmd(server.Args...)); err != nil {
 		return fmt.Errorf("Codex configuration MCP launch failed: %w", err)
 	}
 	checks = append(checks, "Codex native TOML merge, idempotent registration and generated stdio MCP launch")

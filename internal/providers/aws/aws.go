@@ -393,7 +393,7 @@ func (a *awsAdapter) awsRow(resource types.Resource, observed time.Time) map[str
 	if resource.Service != nil {
 		service = *resource.Service
 	}
-	if resource.CfnResourceType != nil {
+	if resource.CfnResourceType != nil && strings.TrimSpace(*resource.CfnResourceType) != "" {
 		nativeType = *resource.CfnResourceType
 	} else if resource.ResourceType != nil {
 		nativeType = *resource.ResourceType

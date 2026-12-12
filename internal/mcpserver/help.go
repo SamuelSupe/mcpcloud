@@ -122,6 +122,7 @@ func (s *Server) help(input HelpInput) (HelpOutput, error) {
 			Topic: topic, Summary: "The DSL starts with resources, iam, metrics, costs, network_rules, storage_access, database_posture, or audit_posture and applies a bounded pipeline.",
 			Rules: []string{
 				"Supported stages are scope, where, range, step, include native, include backups, include posture, fields, summarize, sort, and limit.",
+				"Specify a region wildcard alone or list exact regions. With summarize, sort and project only group keys and generated aggregate columns.",
 				"Joins, subqueries, unions, regular expressions, custom functions, provider-native query strings, and writes are unsupported.",
 				"Use include native before referencing an allow-listed native field.",
 				"Use network_rules to query configured security group and VPC firewall rules across all seven providers. Check field coverage and required permissions with cloud_schema.",
@@ -169,7 +170,7 @@ func (s *Server) help(input HelpInput) (HelpOutput, error) {
 				{Tool: "cloud_explain", Purpose: "Validate the selector, range, target scope, and region plan.", Arguments: map[string]any{"query": metricQuery}},
 				{Tool: "cloud_query", Purpose: "Execute the metric query after replacing selector placeholders.", Arguments: map[string]any{"query": metricQuery}},
 			},
-			Rules:         []string{"Every OR branch requires an exact metric selector constraint.", "Metric ranges are limited to 31 days and step cannot be below one minute.", "Replace placeholder resource or dimension values in the example with values from the selected provider."},
+			Rules:         []string{"Every OR branch requires an exact metric selector constraint.", "Metric ranges are limited to 31 days. Step defaults to 5m and must be at least 1m unless explicitly scoped to Tencent with step 5s or 10s.", "Replace placeholder resource or dimension values in the example with values from the selected provider."},
 			RelatedTopics: []string{"dsl", "profiles", "errors"},
 		}, nil
 	case "costs":
@@ -202,7 +203,12 @@ func (s *Server) help(input HelpInput) (HelpOutput, error) {
 				{Name: "Initial query", Tool: "cloud_query", Arguments: map[string]any{"query": query, "page_size": 100}},
 				{Name: "Next query page", Tool: "cloud_query", Arguments: map[string]any{"cursor": "NEXT_CURSOR_FROM_PREVIOUS_RESULT"}},
 			},
-			Rules:         []string{"A cloud_query continuation accepts only cursor.", "cloud_query cursors are short-lived, process-local, and invalid after expiry or restart.", "Pass native cursors back through cloud_native_read with the same request context; only operations described as paginated accept them."},
+			Rules: []string{
+				"A cloud_query continuation accepts only cursor.",
+				"cloud_query cursors are single-use, short-lived, process-local, and invalid after expiry or restart.",
+				"If remaining rows exceed cursor storage, project fewer fields or reduce the DSL limit and start a new query.",
+				"Pass native cursors back through cloud_native_read with the same request context. Only paginated operations accept them.",
+			},
 			RelatedTopics: []string{"dsl", "native", "errors"},
 		}, nil
 	case "errors":

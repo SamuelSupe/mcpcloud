@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 
 	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 )
@@ -56,8 +56,8 @@ func ReadConfigurationRequest(r io.Reader) (ConfigurationRequest, error) {
 	return request, nil
 }
 
-var setupNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-var setupScopePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
+var setupNamePattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+var setupScopePattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
 
 // ValidateIdentity validates references before any discovery API is called. GCP
 // discovery intentionally does not require a resource scope yet.

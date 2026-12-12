@@ -48,24 +48,13 @@ func (a *volcengineAdapter) queryMetrics(ctx context.Context, req provider.Query
 	if step < 30*time.Second {
 		step = 30 * time.Second
 	}
-	pageStart := start
-	if req.PageToken != "" {
-		cursor, err := shared.DecodePeriodCursor(req.PageToken)
-		if err != nil || cursor.Offset <= 0 {
-			return provider.Page{}, &provider.Error{Code: "invalid_cursor", Operation: volcengineMetricsOperation, Message: "invalid provider cursor"}
-		}
-		pageStart = time.Unix(int64(cursor.Offset), 0).UTC()
-		if pageStart.Before(start) || !pageStart.Before(end) {
-			return provider.Page{}, &provider.Error{Code: "invalid_cursor", Operation: volcengineMetricsOperation, Message: "provider cursor is outside the requested range"}
-		}
-	}
 	limit := req.Limit
-	if limit <= 0 || limit > 5000 {
+	if limit <= 0 || limit >= 5000 {
 		limit = 500
 	}
-	pageEnd := pageStart.Add(time.Duration(limit) * step)
-	if pageEnd.After(end) {
-		pageEnd = end
+	pageStart, pageEnd, next, err := shared.MetricWindow(start, end, time.Duration(limit)*step, req.PageToken, volcengineMetricsOperation)
+	if err != nil {
+		return provider.Page{}, err
 	}
 	dimensions := make([]*cloudmonitor.DimensionForGetMetricDataInput, 0, len(selector.Dimensions))
 	for name, value := range selector.Dimensions {
@@ -82,37 +71,42 @@ func (a *volcengineAdapter) queryMetrics(ctx context.Context, req provider.Query
 		return provider.Page{}, volcengineSourceError(volcengineMetricsOperation, err)
 	}
 	account := shared.ScopeTail(accounts[0])
-	rows := make([]map[string]any, 0)
-	if output.Data != nil {
-		for _, series := range output.Data.MetricDataResults {
-			if series == nil {
-				continue
-			}
-			dimensionValues := map[string]string{}
-			for _, dimension := range series.Dimensions {
-				if dimension != nil {
-					dimensionValues[shared.Deref(dimension.Name)] = shared.Deref(dimension.Value)
-				}
-			}
-			for _, point := range series.DataPoints {
-				if point == nil || point.Timestamp == nil || point.Value == nil {
-					continue
-				}
-				row := shared.MetricRow(model.ProviderVolcengine, a.name, selector.Raw, "cloudmonitor", shared.FirstDimension(dimensionValues), region, account, time.Unix(int64(*point.Timestamp), 0), *point.Value, shared.Deref(output.Data.Unit), dimensionValues)
-				native := row["native"].(map[string]any)
-				native["namespace"] = selector.Parts[0]
-				native["sub_namespace"] = selector.Parts[1]
-				native["metric_name"] = selector.Parts[2]
-				native["statistic"] = shared.Deref(series.StatisticsMethods)
-				rows = append(rows, row)
+	page := provider.Page{NextToken: next, Requests: 1}
+	if output.Data == nil {
+		return page, &provider.Error{Code: "invalid_provider_response", Operation: volcengineMetricsOperation, Message: "GetMetricData omitted data"}
+	}
+	for _, series := range output.Data.MetricDataResults {
+		if series == nil {
+			page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: volcengineMetricsOperation, Message: "GetMetricData returned an invalid series"}
+			continue
+		}
+		dimensionValues := map[string]string{}
+		for _, dimension := range series.Dimensions {
+			if dimension != nil {
+				dimensionValues[shared.Deref(dimension.Name)] = shared.Deref(dimension.Value)
 			}
 		}
+		for _, point := range series.DataPoints {
+			if point == nil || point.Timestamp == nil || point.Value == nil {
+				page.Incomplete = &provider.Error{Code: "invalid_provider_response", Operation: volcengineMetricsOperation, Message: "GetMetricData omitted a timestamp or value"}
+				page.Scanned++
+				continue
+			}
+			instant := time.Unix(int64(*point.Timestamp), 0)
+			if instant.Before(pageStart) || !instant.Before(pageEnd) {
+				continue
+			}
+			page.Scanned++
+			row := shared.MetricRow(model.ProviderVolcengine, a.name, selector.Raw, "cloudmonitor", shared.FirstDimension(dimensionValues), region, account, instant, *point.Value, shared.Deref(output.Data.Unit), dimensionValues)
+			native := row["native"].(map[string]any)
+			native["namespace"] = selector.Parts[0]
+			native["sub_namespace"] = selector.Parts[1]
+			native["metric_name"] = selector.Parts[2]
+			native["statistic"] = shared.Deref(series.StatisticsMethods)
+			page.Rows = append(page.Rows, row)
+		}
 	}
-	next := ""
-	if pageEnd.Before(end) {
-		next = shared.EncodePeriodCursor(shared.PeriodCursor{Offset: int(pageEnd.Unix())})
-	}
-	return provider.Page{Rows: rows, NextToken: next, Scanned: len(rows), Requests: 1}, nil
+	return shared.FinishMetricPage(page)
 }
 
 func (a *volcengineAdapter) queryCosts(ctx context.Context, req provider.QueryRequest) (provider.Page, error) {
@@ -156,10 +150,14 @@ func (a *volcengineAdapter) queryCosts(ctx context.Context, req provider.QueryRe
 	if err != nil {
 		return provider.Page{}, volcengineSourceError(volcengineCostsOperation, err)
 	}
+	nextOffset, err := shared.NextCostOffset(volcengineCostsOperation, cursor.Offset, len(output.List), output.Total)
+	if err != nil {
+		return provider.Page{}, err
+	}
 	rows := make([]map[string]any, 0, len(output.List))
 	for _, item := range output.List {
 		if item == nil {
-			continue
+			return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: volcengineCostsOperation, Message: "billing page contained a null item"}
 		}
 		date, parsed, err := volcengineBillDate(shared.Deref(item.ExpenseDate), shared.Deref(item.ExpenseBeginTime))
 		if err != nil {
@@ -168,10 +166,7 @@ func (a *volcengineAdapter) queryCosts(ctx context.Context, req provider.QueryRe
 		if parsed.Before(start) || !parsed.Before(end) {
 			continue
 		}
-		amount, err := shared.ParseAmount(shared.Deref(item.PretaxAmount))
-		if err != nil {
-			return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: volcengineCostsOperation, Message: err.Error()}
-		}
+		currency := shared.Deref(item.Currency)
 		service := shared.Deref(item.Product)
 		if service == "" {
 			service = shared.Deref(item.ProductZh)
@@ -182,15 +177,18 @@ func (a *volcengineAdapter) queryCosts(ctx context.Context, req provider.QueryRe
 		if id == "" {
 			id = strings.Join([]string{date, account, service, shared.Deref(item.InstanceNo)}, ":")
 		}
-		row := shared.CostRow(model.ProviderVolcengine, a.name, id, date, account, service, regionValue, amount, shared.Deref(item.Currency))
+		row, err := shared.CostRow(model.ProviderVolcengine, a.name, id, date, account, service, regionValue, shared.Deref(item.PretaxAmount), currency)
+		if err != nil {
+			return provider.Page{}, &provider.Error{Code: "invalid_provider_response", Operation: volcengineCostsOperation, Message: err.Error()}
+		}
 		native := row["native"].(map[string]any)
 		native["bill_category"] = shared.Deref(item.BillCategory)
 		native["billing_mode"] = shared.Deref(item.BillingMode)
 		rows = append(rows, row)
 	}
 	next := ""
-	if output.Total != nil && cursor.Offset+limit < int(*output.Total) {
-		next = shared.EncodePeriodCursor(shared.PeriodCursor{Period: month.Format("2006-01"), Offset: cursor.Offset + limit})
+	if nextOffset > 0 {
+		next = shared.EncodePeriodCursor(shared.PeriodCursor{Period: month.Format("2006-01"), Offset: nextOffset})
 	} else if candidate := shared.NextMonth(month); candidate.Before(end) {
 		next = shared.EncodePeriodCursor(shared.PeriodCursor{Period: candidate.Format("2006-01")})
 	}

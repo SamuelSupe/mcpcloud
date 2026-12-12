@@ -134,7 +134,6 @@ func (a *huaweiAdapter) openScopedRDS(ctx context.Context, requestedRegion, proj
 		return nil, "", err
 	}
 	cfg := huaweiHTTPConfig(ctx)
-	cfg.WithHttpRoundTripper(huaweiRDSRequestTransport{ctx})
 	client, err := rds.RdsClientBuilder().WithRegion(region).WithCredential(credentials).WithHttpConfig(cfg).SafeBuild()
 	if err != nil {
 		return nil, "", huaweiScopedReadError(ctx, op, "RDS instance", err)

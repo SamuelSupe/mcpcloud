@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/numeric"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -22,8 +22,8 @@ func Capabilities(p model.Provider, inventoryOperation, metricOperation, costOpe
 	resourceOperations = append(resourceOperations, DeepDetailOperationNames(p)...)
 	iamOperations := append([]string{inventoryOperation}, NativeProductOperationNames(p, model.SourceIAM)...)
 	return []provider.Capability{
-		{Provider: p, Source: model.SourceResources, Domains: provider.CoreDomains[:8], Kinds: provider.InventoryKinds, Operations: resourceOperations, Status: "inventory", Notes: "indexed control-plane inventory; actual kinds depend on provider indexing and account enablement"},
-		{Provider: p, Source: model.SourceIAM, Domains: []string{"iam"}, Kinds: []string{"user", "role", "service_account", "policy", "binding"}, Operations: iamOperations, Status: "inventory", Notes: "IAM inventory coverage depends on the provider resource index"},
+		{Provider: p, Source: model.SourceResources, Domains: provider.CoreDomains[:8], Kinds: provider.InventoryKindsFor(p), Operations: resourceOperations, Status: "inventory", Notes: "indexed control-plane inventory; actual kinds depend on provider indexing and account enablement"},
+		{Provider: p, Source: model.SourceIAM, Domains: []string{"iam"}, Kinds: provider.IAMKindsFor(p), Operations: iamOperations, Status: "inventory", Notes: "IAM inventory coverage depends on the provider resource index"},
 		{Provider: p, Source: model.SourceMetrics, Domains: []string{"monitoring"}, Kinds: []string{"metric"}, Operations: []string{metricOperation}, Status: "available", Notes: "read-only metric time-series connector; metric selectors and live permissions remain provider-specific"},
 		{Provider: p, Source: model.SourceCosts, Domains: []string{"cost"}, Kinds: []string{"cost_record"}, Operations: []string{costOperation}, Status: "available", Notes: "read-only billing connector; data freshness and retention remain provider-specific"},
 		provider.NetworkRuleCapability(p),
@@ -39,13 +39,13 @@ type MetricSelector struct {
 	Dimensions map[string]string
 }
 
-var SelectorPartPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/ -]{0,255}$`)
+var SelectorPartPattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._/ -]{0,255}$`)
 
-var SelectorDimensionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
+var SelectorDimensionPattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
 
-var NativeIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$`)
+var NativeIdentifierPattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$`)
 
-var CloudRegionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var CloudRegionPattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 func ParseMetricSelector(raw string, minParts, maxParts int) (MetricSelector, error) {
 	selector := MetricSelector{Raw: raw, Dimensions: map[string]string{}}
@@ -90,7 +90,7 @@ func ValidSelectorValue(value string) bool {
 	return true
 }
 
-func MetricRow(p model.Provider, profile, selector, service, resourceID, region, scopeID string, timestamp time.Time, value float64, unit string, dimensions map[string]string) map[string]any {
+func MetricRow(p model.Provider, profile, selector, service, resourceID, region, scopeID string, timestamp time.Time, value any, unit string, dimensions map[string]string) map[string]any {
 	dimensionValues := make(map[string]any, len(dimensions))
 	for name, item := range dimensions {
 		dimensionValues[name] = item
@@ -107,7 +107,46 @@ func MetricRow(p model.Provider, profile, selector, service, resourceID, region,
 	return row
 }
 
-func CostRow(p model.Provider, profile, recordID, date, account, service, region string, amount json.Number, currency string) map[string]any {
+// MetricWindow uses the exact previous end as the next inclusive start. The
+// provider request may round times, so the adapter also filters returned points.
+func MetricWindow(start, end time.Time, span time.Duration, token, operation string) (time.Time, time.Time, string, error) {
+	if token != "" {
+		from, err := time.Parse(time.RFC3339Nano, token)
+		if err != nil || !from.After(start) || !from.Before(end) {
+			return time.Time{}, time.Time{}, "", &provider.Error{Code: "invalid_cursor", Operation: operation, Message: "invalid metric window cursor"}
+		}
+		start = from
+	}
+	if until := start.Add(span); until.Before(end) {
+		return start, until, until.Format(time.RFC3339Nano), nil
+	}
+	return start, end, "", nil
+}
+
+// FinishMetricPage distinguishes a failed read from a valid empty series. An
+// incomplete page with usable points or a continuation can still be consumed.
+func FinishMetricPage(page provider.Page) (provider.Page, error) {
+	if page.Incomplete != nil && len(page.Rows) == 0 && page.NextToken == "" {
+		err := page.Incomplete
+		page.Incomplete = nil
+		return page, err
+	}
+	return page, nil
+}
+
+// CostRow validates the common billing fields before rows can be grouped.
+// Monthly costs use the first day of the billing period.
+func CostRow(p model.Provider, profile, recordID, date, account, service, region, value, currency string) (map[string]any, error) {
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return nil, fmt.Errorf("provider returned an invalid billing date")
+	}
+	if strings.TrimSpace(currency) == "" {
+		return nil, fmt.Errorf("provider omitted the billing currency")
+	}
+	amount, err := numeric.Canonical(strings.TrimSpace(value))
+	if err != nil {
+		return nil, fmt.Errorf("provider returned an invalid amount")
+	}
 	observed := time.Now().UTC()
 	row := BaseRow(p, profile, recordID, service, service, "cost_record", region, account, observed)
 	if p == model.ProviderHuawei {
@@ -120,15 +159,19 @@ func CostRow(p model.Provider, profile, recordID, date, account, service, region
 	row["date"] = date
 	row["amount"] = amount
 	row["currency"] = currency
-	return row
+	return row, nil
 }
 
-func ParseAmount(value string) (json.Number, error) {
-	amount, err := numeric.Canonical(strings.TrimSpace(value))
-	if err != nil {
-		return "", fmt.Errorf("provider returned an invalid amount")
+// NextCostOffset advances by the records actually returned, before any local
+// date or scope filtering. A short page need not be the last one.
+func NextCostOffset(operation string, offset, returned int, total *int32) (int, error) {
+	if total == nil || *total < 0 || returned == 0 && offset < int(*total) {
+		return 0, &provider.Error{Code: "invalid_provider_response", Operation: operation, Message: "billing response omitted its total or returned an empty page before the end"}
 	}
-	return amount, nil
+	if next := offset + returned; next < int(*total) {
+		return next, nil
+	}
+	return 0, nil
 }
 
 type PeriodCursor struct {
@@ -221,15 +264,18 @@ func BaseRow(p model.Provider, profile, id, name, service, nativeType, region, a
 	if p == model.ProviderAzure {
 		region = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(region), " ", ""))
 	}
-	domain, kind := Classify(service, nativeType)
-	if p == model.ProviderVolcengine {
+	var domain, kind string
+	switch p {
+	case model.ProviderAWS:
+		domain, kind, _ = awsInventoryType(nativeType)
+	case model.ProviderVolcengine:
 		domain, kind = ClassifyVolcengine(service, nativeType)
-	}
-	if p == model.ProviderGCP {
+	case model.ProviderGCP:
 		domain, kind = ClassifyGCP(nativeType)
-	}
-	if p == model.ProviderAzure {
+	case model.ProviderAzure:
 		domain, kind = ClassifyAzure(nativeType)
+	default:
+		domain, kind = Classify(service, nativeType)
 	}
 	scope := map[string]any{}
 	switch p {
@@ -255,6 +301,10 @@ func Classify(service, nativeType string) (string, string) {
 	native := strings.ToLower(nativeType)
 	serviceName := strings.ToLower(service)
 	switch {
+	case native == "qcs::vpc::address":
+		return "network", "public_ip"
+	case native == "qcs::vpc::natgateway":
+		return "network", "nat_gateway"
 	case native == "ec2:network-interface" || native == "aws::ec2::networkinterface":
 		return "network", "network_interface"
 	case native == "ec2:subnet" || native == "aws::ec2::subnet":

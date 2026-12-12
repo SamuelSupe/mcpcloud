@@ -3,6 +3,7 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"github.com/SamuelSupe/cloudinquire/internal/lazyregexp"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
 	"github.com/SamuelSupe/cloudinquire/internal/provider"
 	"github.com/SamuelSupe/cloudinquire/internal/providers/shared"
@@ -19,7 +20,7 @@ const gcpProjectPermissionOperation = "gcp.iam.troubleshoot_project_permission"
 
 const gcpResourcePermissionOperation = "gcp.iam.troubleshoot_resource_permission"
 
-var gcpPredefinedRoleID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.]{0,127}$`)
+var gcpPredefinedRoleID = lazyregexp.New(`^[A-Za-z][A-Za-z0-9_.]{0,127}$`)
 
 var gcpPermissionName = regexp.MustCompile(`^[a-z][a-z0-9]+\.[A-Za-z][A-Za-z0-9]+\.[A-Za-z][A-Za-z0-9]+$`)
 

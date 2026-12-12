@@ -3,6 +3,7 @@ package huawei
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/SamuelSupe/cloudinquire/internal/config"
 	"github.com/SamuelSupe/cloudinquire/internal/model"
@@ -15,6 +16,104 @@ import (
 	"testing"
 	"time"
 )
+
+func TestHuaweiInventorySeparatesAccountsAndProjects(t *testing.T) {
+	t.Setenv("HUAWEICLOUD_SDK_AK", "test-ak")
+	t.Setenv("HUAWEICLOUD_SDK_SK", "test-sk")
+	t.Setenv("HUAWEICLOUD_DOMAIN_ID", "domain-b")
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	wantRegion := "cn-east-3"
+	http.DefaultTransport = shared.ProviderTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if region := r.URL.Query().Get("region_id"); region != wantRegion || wantRegion == "" && r.URL.Query().Has("region_id") {
+			t.Errorf("RMS queried region %q, want %q", region, wantRegion)
+		}
+		return shared.ProviderTestHTTPResponse(r, `{"resources":[
+			{"id":"vm-a","project_id":"project-a","provider":"ecs","type":"cloudservers","region_id":"cn-east-3"},
+			{"id":"vm-b","project_id":"project-b","provider":"ecs","type":"cloudservers","region_id":"cn-east-3"}
+		]}`), nil
+	})
+	p := config.Profile{Credential: config.Credential{Source: "env"}, Regions: []string{"cn-north-4", "cn-east-3"}, Scopes: config.Scopes{Accounts: []string{"domain-a", "domain-b"}}}
+	a := newHuaweiAdapter("test", p)
+	req := provider.QueryRequest{Source: model.SourceResources, Region: "cn-east-3", Accounts: []string{"domain-b"}}
+	page, err := a.Query(t.Context(), req)
+	if err != nil || len(page.Rows) != 2 {
+		t.Errorf("account inventory = %d rows, err=%v", len(page.Rows), err)
+	} else if scope := page.Rows[0]["scope"].(map[string]any); scope["account_id"] != "domain-b" || scope["project_id"] != "project-a" {
+		t.Errorf("resource scope = %v", scope)
+	}
+	req.Accounts = []string{"domain-a"}
+	page, err = a.Query(t.Context(), req)
+	var issue *provider.Error
+	if !errors.As(err, &issue) || issue.Code != "scope_not_allowed" || len(page.Rows) != 0 {
+		t.Errorf("mismatching account = %d rows, err=%v", len(page.Rows), err)
+	}
+	p.Scopes.Projects = []string{"project-b"}
+	a = newHuaweiAdapter("test", p)
+	page, err = a.NativeRead(t.Context(), provider.NativeRequest{Operation: huaweiResourcesOperation, Region: "cn-east-3"})
+	if err != nil || page.Scanned != 2 || len(page.Rows) != 1 || page.Rows[0]["id"] != "vm-b" {
+		t.Fatalf("project inventory = %+v, err=%v", page, err)
+	}
+	_, err = a.NativeRead(t.Context(), provider.NativeRequest{Operation: huaweiResourcesOperation, Region: "cn-east-3", Params: map[string]any{"region": "cn-north-4"}})
+	if !shared.HasProviderErrorCode(err, "invalid_parameter") {
+		t.Errorf("conflicting inventory regions: %v", err)
+	}
+	wantRegion = ""
+	p.Regions = []string{"*"}
+	a = newHuaweiAdapter("test", p)
+	for _, region := range []string{"", "*"} {
+		page, err = a.Query(t.Context(), provider.QueryRequest{Source: model.SourceResources, Region: region})
+		if err != nil || len(page.Rows) != 1 || page.Rows[0]["id"] != "vm-b" {
+			t.Errorf("all-region inventory = %+v, err=%v", page, err)
+		}
+	}
+}
+
+func TestHuaweiInventoryCancellationInterruptsSDKRequest(t *testing.T) {
+	t.Setenv("HUAWEICLOUD_SDK_AK", "test-ak")
+	t.Setenv("HUAWEICLOUD_SDK_SK", "test-sk")
+	t.Setenv("HUAWEICLOUD_DOMAIN_ID", "test-domain")
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	http.DefaultTransport = shared.ProviderTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(time.Second):
+			t.Error("in-flight inventory request outlived query cancellation")
+			return nil, context.DeadlineExceeded
+		}
+	})
+	a := &huaweiAdapter{name: "test", profile: config.Profile{Credential: config.Credential{Source: "env"}}}
+	_, err := a.Query(ctx, provider.QueryRequest{Source: model.SourceResources, Region: "cn-north-4"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("inventory error = %v, want cancellation", err)
+	}
+}
+
+func TestHuaweiMetricDefaultPeriodAndRoundedBoundary(t *testing.T) {
+	t.Setenv("HUAWEICLOUD_SDK_AK", "test-ak")
+	t.Setenv("HUAWEICLOUD_SDK_SK", "test-sk")
+	start := time.Date(2026, 9, 10, 0, 0, 0, 500000000, time.UTC)
+	end := start.Add(5 * time.Minute)
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	http.DefaultTransport = shared.ProviderTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || fmt.Sprint(body["period"]) != "300" {
+			t.Errorf("CES default period = %v, err=%v", body["period"], err)
+		}
+		return shared.ProviderTestHTTPResponse(r, fmt.Sprintf(`{"metrics":[{"datapoints":[{"timestamp":%d,"average":9},{"timestamp":%d,"average":3},{"timestamp":%d,"average":7}]}]}`, start.UnixMilli()-500, end.UnixMilli()-500, end.UnixMilli())), nil
+	})
+	a := &huaweiAdapter{name: "test", profile: config.Profile{Credential: config.Credential{Source: "env"}, Scopes: config.Scopes{Projects: []string{"project-a"}}}}
+	page, err := a.queryMetrics(t.Context(), provider.QueryRequest{Metrics: []string{"SYS.ECS::cpu_util?instance_id=test"}, Start: &start, End: &end, Limit: 1})
+	if err != nil || page.NextToken != "" || len(page.Rows) != 1 || page.Rows[0]["value"] != 3.0 {
+		t.Fatalf("CES returned %d points, hasNext=%t, err=%v", len(page.Rows), page.NextToken != "", err)
+	}
+}
 
 func TestHuaweiMetricCredentialCarriesSelectedProject(t *testing.T) {
 	t.Setenv("HUAWEICLOUD_SDK_AK", "test-ak")
@@ -37,6 +136,18 @@ func TestHuaweiMetricCredentialRequiresCredentials(t *testing.T) {
 	var providerErr *provider.Error
 	if !shared.AsProviderError(err, &providerErr) || providerErr.Code != "missing_credentials" {
 		t.Fatalf("huaweiBasicCredential() error = %#v, want provider.Error{Code: missing_credentials}", err)
+	}
+}
+
+func TestHuaweiDailyCostDates(t *testing.T) {
+	a := &huaweiAdapter{name: "costs"}
+	groups := []huaweiCostGroup{{Costs: []huaweiCost{{Date: "2026-09-01", Amount: "12.5"}}}}
+	if rows, err := a.huaweiCostRows(groups, "CNY"); err != nil || len(rows) != 1 || rows[0]["date"] != "2026-09-01" {
+		t.Fatalf("daily cost rows = %v, err=%v", rows, err)
+	}
+	groups[0].Costs[0].Date = "2026-09"
+	if _, err := a.huaweiCostRows(groups, "CNY"); !shared.HasProviderErrorCode(err, "invalid_provider_response") {
+		t.Errorf("monthly label accepted in daily results: %v", err)
 	}
 }
 

@@ -48,18 +48,16 @@ func (e *Engine) collectDatabaseBackups(ctx context.Context, reader provider.Dat
 		if err := ctx.Err(); err != nil {
 			return requests, scanned, makeIssue(err)
 		}
-		availReq := reqBudget.available()
-		availScan := scanBudget.available()
-		if availReq <= 0 || availScan <= 0 {
+		reqClaim := reqBudget.acquireClaim(3)
+		scanClaim := scanBudget.acquireClaim(e.limits.MaxPageSize)
+		if reqClaim.total() == 0 || scanClaim.total() == 0 {
+			reqBudget.releaseClaim(reqClaim, reqClaim.total())
+			scanBudget.releaseClaim(scanClaim, scanClaim.total())
 			return requests, scanned, makeIssue(&provider.Error{Code: "query_budget_exceeded", Message: "execution budget prevented a complete database backup history read"})
 		}
-		reqClaim := reqBudget.acquireClaim(min(3, availReq))
-		if reqClaim.total() <= 0 {
-			return requests, scanned, makeIssue(&provider.Error{Code: "query_budget_exceeded", Message: "execution budget prevented a complete database backup history read"})
-		}
-		req.Limit = min(e.limits.MaxPageSize, availScan)
+		req.Limit = scanClaim.total()
 		var backupPage provider.DatabaseBackupPage
-		_, attempts, err := e.readPageGuarded(ctx, target.Profile, target.Region, reqClaim.total(), 1, func(int) (provider.Page, error) {
+		_, attempts, err := e.readPageGuarded(ctx, target.Profile, target.Region, operation, reqClaim.total(), 1, func(int) (provider.Page, error) {
 			var err error
 			backupPage, err = reader.ReadDatabaseBackupPage(ctx, req)
 			if ctx.Err() != nil {
@@ -72,12 +70,12 @@ func (e *Engine) collectDatabaseBackups(ctx context.Context, reader provider.Dat
 		}, observe)
 		requests += attempts
 		reqBudget.releaseClaim(reqClaim, reqClaim.total()-attempts)
-		scanClaim := scanBudget.acquireClaim(backupPage.Scanned)
-		scanned += scanClaim.total()
+		allowance := scanBudget.finishScan(scanClaim, backupPage.Scanned)
+		scanned += allowance
 		if err != nil {
 			return requests, scanned, makeIssue(err)
 		}
-		if backupPage.Scanned > scanClaim.total() {
+		if backupPage.Scanned > allowance {
 			return requests, scanned, makeIssue(&provider.Error{Code: "query_budget_exceeded", Message: "provider returned more database backup records than the remaining scan budget"})
 		}
 		timestamp := backupPage.LatestCompletedAt
